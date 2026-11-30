@@ -365,6 +365,13 @@ Filter semantics (identical across every store):
 - **Unsupported values** (arbitrary objects, nested/empty collections) **throw
   `ArgumentException`** — never a silent zero-result.
 
+On PostgreSQL the filter runs in SQL, and an HNSW index returns only the candidates it holds (`hnsw.ef_search`, 40 by default), so
+a filter that matches a small share of the table used to come back short or empty while more rows matched. The store now has
+pgvector keep scanning until the limit is met (`PostgreSQLOptions.HnswIterativeScan`, default `StrictOrder`; `RelaxedOrder` is faster
+and puts rows in order afterwards; `Off` is pgvector's own behaviour). This needs pgvector 0.8.0; an older one is searched as before and
+the store logs one warning for that database. `HnswEfSearch` and `HnswMaxScanTuples` set `hnsw.ef_search` and `hnsw.max_scan_tuples`
+for each search (a filter matching a tiny share of a very large table can still hit the scan's row limit).
+
 Filters match **chunk** metadata. The `metadata` argument of `Indexer.IndexDocumentAsync(content,
 documentId, metadata)` and `IndexChunksAsync(chunks, documentId, metadata)` is copied onto that
 document's chunks for exactly this reason — a chunk's own metadata wins on key collision:

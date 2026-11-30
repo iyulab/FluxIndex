@@ -172,8 +172,9 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
             query = query.Where(MetadataPredicateBuilder.Build<QuantizedVectorEntity>(filters, v => v.Metadata, v => v.DocumentId));
         }
 
-        // Over-fetch so the minScore cut below still has candidates to work with.
-        var candidates = await query
+        // Over-fetch so the minScore cut below still has candidates to work with. The HNSW scan keeps going until the limit
+        // is met (PostgreSQLOptions.HnswIterativeScan), or a filtered search comes back short while more rows match.
+        var candidates = await PgvectorSearchTuning.RunAsync(context, _options, _logger, () => query
             .OrderBy(v => v.Embedding.CosineDistance(queryVector))
             .Take(topK * 3)
             .Select(v => new
@@ -181,7 +182,7 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
                 Distance = v.Embedding.CosineDistance(queryVector),
                 Entity = v
             })
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken), cancellationToken);
 
         return candidates
             .Select(c => new { Chunk = MapToChunk(c.Entity), Similarity = 1.0 - c.Distance })

@@ -217,8 +217,10 @@ public partial class PostgreSQLVectorStore : VectorStoreBase
             query = query.Where(BuildMetadataPredicate(filters));
         }
 
-        // Use pgvector's native cosine distance for efficient search
-        var candidates = await query
+        // Use pgvector's native cosine distance for efficient search. Under an HNSW plan the filter is applied to the
+        // candidates the index returns, so the scan has to keep going until the limit is met (PostgreSQLOptions.HnswIterativeScan)
+        // or the search comes back short while more rows match.
+        var candidates = await PgvectorSearchTuning.RunAsync(context, _options, Logger, () => query
             .OrderBy(v => v.Embedding.CosineDistance(queryVector))
             .Take(topK * 3) // Get 3x results to filter by similarity
             .Select(v => new
@@ -226,7 +228,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase
                 Distance = v.Embedding.CosineDistance(queryVector),
                 Entity = v
             })
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken), cancellationToken);
 
         // Convert cosine distance (0-2) to cosine similarity (1 to -1)
         return candidates.Select(c => new ScoredChunk(

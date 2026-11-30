@@ -7,9 +7,13 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+### Added
+- **`PostgreSQLOptions.HnswIterativeScan` · `HnswEfSearch` · `HnswMaxScanTuples`** - the pgvector search settings the store applies to every vector search (see Fixed).
+
 ### Fixed
 - **Breaking by observation: `IndexChunksAsync` stores each chunk under the `Id` you gave it.** The conversion from `DocumentChunkModel` to the stored chunk dropped the id, so every chunk got a new generated one and a caller could not find its own chunk by the id it had assigned (the stores already keep a given id, "Chunk identity" in `docs/REFERENCE.md`). A chunk with no `Id` still gets a generated one. **Migration**: chunks that share an `Id` now share one stored row (the last one written wins) - give each chunk its own id, or leave it empty; the PostgreSQL store keeps an id that is not a UUID in the row's metadata and maps it to a deterministic UUID key, so the id you read back is the one you gave.
 - **Breaking by observation: with `AutoMigrate` off the PostgreSQL store no longer creates the `fluxindex_vector_identity` table.** The table that records which embedding model wrote the vectors was created on first use whatever `AutoMigrate` said, so a schema kept by an external tool, with an application role that may not create tables, failed or got a table nobody planned. With `AutoMigrate` off nothing is created: reads find no record, writes proceed, and one warning says the identity is not recorded (a store bound to another model is then not refused). **Migration**: add `CREATE TABLE fluxindex_vector_identity (store_key text PRIMARY KEY, identity_record text NOT NULL)` to the schema you manage to turn the check back on.
+- **A metadata-filtered vector search on PostgreSQL returns `topK` rows when that many match.** Once the planner picked the HNSW index the filter was applied to the candidates the scan returned (`hnsw.ef_search`, 40 by default), so a filter matching a small share of the table came back short or empty while thousands of rows matched (an unfiltered `topK` of 50 returned 40). The plain and the quantized store now run each search with pgvector's iterative scan on (`hnsw.iterative_scan`, set for that search only), so the scan continues until the limit is met. `PostgreSQLOptions.HnswIterativeScan` chooses `StrictOrder` (default), `RelaxedOrder` or `Off` (pgvector's own behaviour), `HnswEfSearch` and `HnswMaxScanTuples` set the scan's candidate and row limits. **Needs pgvector 0.8.0**: an older one is searched as before and one warning names it. **Migration**: none to keep the new result; set `HnswIterativeScan = HnswIterativeScan.Off` to keep the old behaviour.
 
 ---
 

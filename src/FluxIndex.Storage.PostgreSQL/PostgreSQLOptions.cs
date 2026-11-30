@@ -30,4 +30,29 @@ public class PostgreSQLOptions
     /// Command timeout in seconds
     /// </summary>
     public int CommandTimeout { get; set; } = 30;
+
+    /// <summary>
+    /// What an HNSW index scan does when its candidates run out before the search has <c>topK * 3</c> rows - which a metadata
+    /// filter makes likely, because the filter is applied to the candidates the index returns. Default
+    /// <see cref="HnswIterativeScan.StrictOrder"/>: pgvector (0.8.0 and later) keeps scanning, so a search returns as many
+    /// rows as match, in distance order, instead of silently fewer. <see cref="HnswIterativeScan.Off"/> is pgvector's own
+    /// default (the scan stops at <see cref="HnswEfSearch"/> candidates). An older pgvector cannot do it; the store logs one
+    /// warning for that database and searches as before.
+    /// </summary>
+    public HnswIterativeScan HnswIterativeScan { get; set; } = HnswIterativeScan.StrictOrder;
+
+    /// <summary>
+    /// <c>hnsw.ef_search</c> for each search: how many candidates an HNSW scan keeps (pgvector's default is 40, so an
+    /// unfiltered <c>topK</c> above 13 already asks for more than the scan holds unless <see cref="HnswIterativeScan"/> is on).
+    /// <c>null</c> leaves the database's own setting.
+    /// </summary>
+    public int? HnswEfSearch { get; set; }
+
+    /// <summary>
+    /// <c>hnsw.max_scan_tuples</c> for each search: the most rows an iterative scan reads before it stops (pgvector's default
+    /// is 20,000), so a filter matching a very small share of a large table can still come back short. <c>null</c> leaves the
+    /// database's own setting. Ignored when <see cref="HnswIterativeScan"/> is <see cref="HnswIterativeScan.Off"/> and pgvector
+    /// predates 0.8.0.
+    /// </summary>
+    public int? HnswMaxScanTuples { get; set; }
 }
