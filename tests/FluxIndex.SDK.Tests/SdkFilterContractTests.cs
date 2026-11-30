@@ -250,4 +250,42 @@ public class SdkFilterContractTests
         VectorStoreBase.NormalizeFilterValue(stored.Metadata!["scope"]).Should().Be("chunk");
         VectorStoreBase.NormalizeFilterValue(stored.Metadata![TenantKey]).Should().Be("ws-a");
     }
+
+    /// <summary>
+    /// The id a caller gives a chunk is the id the store answers to ("Chunk identity" in docs/REFERENCE.md): the model-to-entity
+    /// conversion used to drop it, so a caller could not address its own chunk by the id it had assigned.
+    /// </summary>
+    [Fact]
+    public async Task IndexChunksAsync_KeepsTheIdTheCallerGaveTheChunk()
+    {
+        var store = new JsonRoundTripVectorStore();
+        var chunks = new[]
+        {
+            new FluxIndex.Core.Domain.Models.CacheDocumentChunk { Id = "app-chunk-7", DocumentId = "doc-1", Content = "first chunk", ChunkIndex = 0, TotalChunks = 2 },
+            new FluxIndex.Core.Domain.Models.CacheDocumentChunk { Id = "app-chunk-8", DocumentId = "doc-1", Content = "second chunk", ChunkIndex = 1, TotalChunks = 2 },
+        };
+
+        await CreateIndexer(store).IndexChunksAsync(chunks, "doc-1", cancellationToken: TestContext.Current.CancellationToken);
+
+        var stored = await store.GetByDocumentIdAsync("doc-1", TestContext.Current.CancellationToken);
+        stored.Select(c => c.Id).Should().BeEquivalentTo(["app-chunk-7", "app-chunk-8"]);
+        (await store.GetAsync("app-chunk-8", TestContext.Current.CancellationToken))!.Content.Should().Be("second chunk");
+    }
+
+    /// <summary>A chunk that carries no id still gets one - the caller is not required to assign them.</summary>
+    [Fact]
+    public async Task IndexChunksAsync_GivesAChunkWithoutAnIdOneOfItsOwn()
+    {
+        var store = new JsonRoundTripVectorStore();
+        var chunks = new[]
+        {
+            new FluxIndex.Core.Domain.Models.CacheDocumentChunk { DocumentId = "doc-1", Content = "first chunk", ChunkIndex = 0, TotalChunks = 2 },
+            new FluxIndex.Core.Domain.Models.CacheDocumentChunk { Id = "app-chunk-8", DocumentId = "doc-1", Content = "second chunk", ChunkIndex = 1, TotalChunks = 2 },
+        };
+
+        await CreateIndexer(store).IndexChunksAsync(chunks, "doc-1", cancellationToken: TestContext.Current.CancellationToken);
+
+        var ids = (await store.GetByDocumentIdAsync("doc-1", TestContext.Current.CancellationToken)).Select(c => c.Id).ToList();
+        ids.Should().Contain("app-chunk-8").And.HaveCount(2).And.OnlyHaveUniqueItems().And.NotContain(string.Empty);
+    }
 }

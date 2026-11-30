@@ -5,6 +5,13 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- **Breaking by observation: `IndexChunksAsync` stores each chunk under the `Id` you gave it.** The conversion from `DocumentChunkModel` to the stored chunk dropped the id, so every chunk got a new generated one and a caller could not find its own chunk by the id it had assigned (the stores already keep a given id, "Chunk identity" in `docs/REFERENCE.md`). A chunk with no `Id` still gets a generated one. **Migration**: chunks that share an `Id` now share one stored row (the last one written wins) - give each chunk its own id, or leave it empty; the PostgreSQL store keeps an id that is not a UUID in the row's metadata and maps it to a deterministic UUID key, so the id you read back is the one you gave.
+
+---
+
 ## [0.108.0] - 2026-11-23
 
 ### Fixed

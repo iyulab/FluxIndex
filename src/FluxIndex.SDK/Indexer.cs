@@ -732,7 +732,7 @@ public partial class Indexer
     /// <summary>
     /// 청크 리스트에서 문서 생성 및 인덱싱
     /// </summary>
-    /// <param name="chunks">인덱싱할 청크. 각 청크의 <c>Metadata</c> 는 그대로 보존된다.</param>
+    /// <param name="chunks">인덱싱할 청크. 각 청크의 <c>Id</c> 와 <c>Metadata</c> 는 그대로 보존된다 (<c>Id</c> 가 비어 있으면 생성한다).</param>
     /// <param name="documentId">문서 ID (생략 시 자동 생성)</param>
     /// <param name="metadata">
     /// 문서 레벨 메타데이터 (선택). 각 청크에 base 레이어로 복사되어 filter 계약에서 매치된다 —
@@ -1504,6 +1504,11 @@ public partial class Indexer
             modelChunk.ChunkIndex,
             modelChunk.TotalChunks
         );
+
+        // The chunk's own id is the id the stores answer to ("Chunk identity", docs/REFERENCE.md); one is generated only
+        // for a chunk that carries none.
+        if (!string.IsNullOrWhiteSpace(modelChunk.Id))
+            chunk.Id = modelChunk.Id;
 
         if (modelChunk.Metadata.Count != 0)
             chunk.Metadata = new Dictionary<string, object>(modelChunk.Metadata);
