@@ -14,10 +14,11 @@ namespace FluxIndex.Storage.PostgreSQL;
 /// PostgreSQL with pgvector storage implementation for FluxIndex.
 /// Uses pgvector's native cosine distance for efficient vector search.
 /// </summary>
-public class PostgreSQLVectorStore : VectorStoreBase
+public partial class PostgreSQLVectorStore : VectorStoreBase
 {
     private readonly IDbContextFactory<FluxIndexDbContext> _contextFactory;
     private readonly PostgreSQLOptions _options;
+    private int _identityTableWarned;
 
     /// <summary>
     /// Creates the store. Every operation opens its own <see cref="FluxIndexDbContext"/> from
@@ -39,7 +40,14 @@ public class PostgreSQLVectorStore : VectorStoreBase
     // model's vectors into the same table.
     private const string IdentityStoreKey = "vectors";
 
-    private async Task<FluxIndexDbContext> OpenIdentityTableAsync(CancellationToken cancellationToken)
+    private const string IdentityTable = "fluxindex_vector_identity";
+
+    /// <summary>
+    /// Opens a context on the identity table, creating the table on first use when <see cref="PostgreSQLOptions.AutoMigrate"/>
+    /// allows it. With <c>AutoMigrate</c> off the schema belongs to someone else and nothing is created: a missing table opens
+    /// as <c>null</c>, and the identity is simply not recorded (a warning says so once) until its owner adds the table.
+    /// </summary>
+    private async Task<FluxIndexDbContext?> OpenIdentityTableAsync(CancellationToken cancellationToken)
     {
         var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         try
@@ -52,6 +60,17 @@ public class PostgreSQLVectorStore : VectorStoreBase
             var exists = await context.Database
                 .SqlQuery<bool>($"SELECT to_regclass('fluxindex_vector_identity') IS NOT NULL AS \"Value\"")
                 .SingleAsync(cancellationToken);
+            if (!exists && !_options.AutoMigrate)
+            {
+                if (Interlocked.Exchange(ref _identityTableWarned, 1) == 0 && Logger is not null)
+                {
+                    LogIdentityTableMissing(Logger, IdentityTable);
+                }
+
+                await context.DisposeAsync();
+                return null;
+            }
+
             if (!exists)
             {
                 await PostgresSchemaLock.RunAsync(
@@ -75,6 +94,11 @@ public class PostgreSQLVectorStore : VectorStoreBase
     protected override async Task<string?> ReadRecordedIdentityAsync(CancellationToken cancellationToken)
     {
         await using var context = await OpenIdentityTableAsync(cancellationToken);
+        if (context is null)
+        {
+            return null;
+        }
+
         return await context.Database
             .SqlQuery<string>($"SELECT identity_record AS \"Value\" FROM fluxindex_vector_identity WHERE store_key = {IdentityStoreKey}")
             .FirstOrDefaultAsync(cancellationToken);
@@ -84,6 +108,11 @@ public class PostgreSQLVectorStore : VectorStoreBase
     protected override async Task WriteRecordedIdentityAsync(string record, CancellationToken cancellationToken)
     {
         await using var context = await OpenIdentityTableAsync(cancellationToken);
+        if (context is null)
+        {
+            return;
+        }
+
         await context.Database.ExecuteSqlAsync(
             $"INSERT INTO fluxindex_vector_identity (store_key, identity_record) VALUES ({IdentityStoreKey}, {record}) ON CONFLICT (store_key) DO UPDATE SET identity_record = excluded.identity_record",
             cancellationToken);
@@ -93,9 +122,17 @@ public class PostgreSQLVectorStore : VectorStoreBase
     protected override async Task ForgetRecordedIdentityAsync(CancellationToken cancellationToken)
     {
         await using var context = await OpenIdentityTableAsync(cancellationToken);
+        if (context is null)
+        {
+            return;
+        }
+
         await context.Database.ExecuteSqlAsync(
             $"DELETE FROM fluxindex_vector_identity WHERE store_key = {IdentityStoreKey}", cancellationToken);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "AutoMigrate is off and table {Table} does not exist: the embedding identity is not recorded, so a store bound to another model is not refused. Create the table with the rest of the schema (store_key text primary key, identity_record text not null) to turn the check on.")]
+    private static partial void LogIdentityTableMissing(ILogger logger, string table);
 
     #endregion
 

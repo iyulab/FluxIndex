@@ -9,6 +9,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Fixed
 - **Breaking by observation: `IndexChunksAsync` stores each chunk under the `Id` you gave it.** The conversion from `DocumentChunkModel` to the stored chunk dropped the id, so every chunk got a new generated one and a caller could not find its own chunk by the id it had assigned (the stores already keep a given id, "Chunk identity" in `docs/REFERENCE.md`). A chunk with no `Id` still gets a generated one. **Migration**: chunks that share an `Id` now share one stored row (the last one written wins) - give each chunk its own id, or leave it empty; the PostgreSQL store keeps an id that is not a UUID in the row's metadata and maps it to a deterministic UUID key, so the id you read back is the one you gave.
+- **Breaking by observation: with `AutoMigrate` off the PostgreSQL store no longer creates the `fluxindex_vector_identity` table.** The table that records which embedding model wrote the vectors was created on first use whatever `AutoMigrate` said, so a schema kept by an external tool, with an application role that may not create tables, failed or got a table nobody planned. With `AutoMigrate` off nothing is created: reads find no record, writes proceed, and one warning says the identity is not recorded (a store bound to another model is then not refused). **Migration**: add `CREATE TABLE fluxindex_vector_identity (store_key text PRIMARY KEY, identity_record text NOT NULL)` to the schema you manage to turn the check back on.
 
 ---
 
