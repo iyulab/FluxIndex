@@ -18,6 +18,9 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ### Dependencies
 - **The `Microsoft.Extensions.*` 11 line.** Re-pinned `Microsoft.Extensions.Caching.Memory` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Caching.StackExchangeRedis` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Configuration.Binder` 10.0.14 -> 11.0.0, `Microsoft.Extensions.AI.Abstractions` 10.11.0 -> 11.0.0, `Microsoft.Extensions.DependencyInjection` 10.0.14 -> 11.0.0, `Microsoft.Extensions.DependencyInjection.Abstractions` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Hosting` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Hosting.Abstractions` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Logging` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Logging.Abstractions` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Options` 10.0.14 -> 11.0.0. The packages keep their `net10.0` target; on a .NET 10 runtime an app now loads the 11.0 builds of `System.Text.Json`, `System.Diagnostics.DiagnosticSource` and the other packages these depend on, app-local over the runtime's own.
 
+### Changed
+- **With `Microsoft.Extensions.DependencyInjection` 11, a synchronous `Dispose()` of a container that holds an async-only service still throws, but now disposes the rest first.** DI 10 stopped at the async-only service and left the services after it undisposed. `DisposeAsync` stays the only way to release an async-only service.
+
 ---
 
 ## [0.108.0] - 2026-11-23
