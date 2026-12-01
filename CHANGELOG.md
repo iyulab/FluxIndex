@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.109.0] - 2026-12-02
 
 ### Added
 - **`PostgreSQLOptions.HnswIterativeScan` · `HnswEfSearch` · `HnswMaxScanTuples`** - the pgvector search settings the store applies to every vector search (see Fixed).
@@ -17,6 +17,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Dependencies
 - **Breaking: the `Microsoft.Extensions.*` 11 line.** Re-pinned `Microsoft.Extensions.Caching.Memory` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Caching.StackExchangeRedis` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Configuration.Binder` 10.0.14 -> 11.0.0, `Microsoft.Extensions.AI.Abstractions` 10.11.0 -> 11.0.0, `Microsoft.Extensions.DependencyInjection` 10.0.14 -> 11.0.0, `Microsoft.Extensions.DependencyInjection.Abstractions` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Hosting` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Hosting.Abstractions` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Logging` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Logging.Abstractions` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Options` 10.0.14 -> 11.0.0. The packages keep their `net10.0` target; on a .NET 10 runtime an app now loads the 11.0 builds of `System.Text.Json`, `System.Diagnostics.DiagnosticSource` and the other packages these depend on, app-local over the runtime's own. Migration: a consumer that pins any of these at 10.x directly gets NU1605 on restore - move those pins to 11.0.0 in the same change.
+- Re-pinned sibling package(s) `FileFlux` 0.71.0 -> 0.72.0, `FluxGuard.Remote` 0.27.0 -> 0.28.0, `FluxImprover` 0.25.0 -> 0.26.0, `LMSupply.Embedder` 0.143.0 -> 0.144.0, `LMSupply.Generator` 0.143.0 -> 0.144.0, `LMSupply.Reranker` 0.143.0 -> 0.144.0.
 
 ### Changed
 - **With `Microsoft.Extensions.DependencyInjection` 11, a synchronous `Dispose()` of a container that holds an async-only service still throws, but now disposes the rest first.** DI 10 stopped at the async-only service and left the services after it undisposed. `DisposeAsync` stays the only way to release an async-only service.
