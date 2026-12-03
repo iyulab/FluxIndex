@@ -176,6 +176,23 @@ public abstract class KeywordSearchDefinitionChangeContractSuite
     }
 
     [Fact]
+    public async Task ARebuild_KeepsAChunkWithNoTerms_AndDoesNotCountItAsRewritten()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var built = await CreateServiceAsync(new RecordingAnalyzer(WordTextAnalyzer.Instance, "custom/1"));
+        await built.IndexChunksAsync([.. KoreanCorpus(), Chunk("rule", "--- | --- !!!")], ct);
+
+        var log = new ListLogger();
+        var reopened = await ReopenAsync(new RecordingAnalyzer(WordTextAnalyzer.Instance, "custom/2"), logger: log);
+        await reopened.WaitForMaintenanceAsync(ct);
+
+        Assert.Equal(["rule"], await reopened.GetChunkIdsByDocumentIdAsync("doc-rule", ct));
+        // The same terms under another identity: no chunk holds different postings, the one with none included.
+        Assert.Contains(log.Messages, m => m.Text.Contains("re-tokenized 4 chunks", StringComparison.Ordinal)
+            && m.Text.Contains("0 held different postings", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task SpellingsThatNormalizeToOneTerm_CountTogether()
     {
         // An analyzer that keeps case emits «Index» and «index» as two tokens; they are one term, held twice.

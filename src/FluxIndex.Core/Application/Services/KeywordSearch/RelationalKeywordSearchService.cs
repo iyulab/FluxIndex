@@ -797,9 +797,10 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
 
         // Tokenized once, outside the retry: the token stream does not change between attempts, and
         // re-deriving it would pay the whole cost again for a failure that was purely a lock cycle.
-        // A chunk with no body terms is not indexed, fields or not: the body is what the index is of,
-        // and a title-only row would be a chunk the store cannot show a snippet for. It still goes
-        // through the transaction, because the rows a previous version of it left must be removed.
+        // A chunk with no body terms gets no postings, fields or not: the body is what the index is of,
+        // and a title-only match would be a hit the store cannot show a snippet for. Its row is still
+        // written, so the chunk is held under its id (see WriteChunksAsync), and the postings a previous
+        // version of it left are removed.
         var tokenized = chunkList
             .Select(c => (Chunk: c, Terms: Tokenize(c.Content).ToList(), FieldTerms: TokenizeFields(c)))
             .ToList();
@@ -1172,12 +1173,16 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
             latest[tokenized[i].Chunk.Id] = i;
         var chunks = latest.Values.Order().Select(i => tokenized[i]).ToList();
 
-        // The previous rows go whatever the new content is: a chunk whose new content analyzes to no terms leaves the
-        // index, and keeping its old postings would let it go on matching text it no longer holds.
+        // The previous postings go whatever the new content is: keeping them would let a chunk go on matching text it
+        // no longer holds.
         await DeletePostingsAsync(connection, [.. latest.Keys], affectedTermIds, statistics, frequencies, cancellationToken).ConfigureAwait(false);
-        await DeleteChunkPayloadsAsync(
-            connection, [.. chunks.Where(c => c.Terms.Count == 0).Select(c => c.Chunk.Id)], cancellationToken).ConfigureAwait(false);
 
+        // Every chunk keeps its row in bm25_chunks, so GetChunkIdsByDocumentIdAsync returns every chunk that was indexed.
+        // Only chunks whose body analyzes to terms get postings. A chunk with no body terms has nothing to match, and it
+        // gets no field postings either: a title-only match would be a hit with no snippet. Before, such a chunk had no
+        // row at all. A caller comparing this leg's ids with the vector store's then reported the document as drifted on
+        // every check, and rewriting the keyword leg could never clear it. Statistics are unaffected: they count posting
+        // rows only (see RecountStatisticsAsync).
         var indexed = chunks.Where(c => c.Terms.Count > 0).ToList();
         var postings = new List<(long TermId, string ChunkId, int Frequency, int DocumentLength)>();
         var fieldPostings = new List<(long TermId, string ChunkId, string Field, int Frequency, int FieldLength, int DocumentLength)>();
@@ -1225,12 +1230,12 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
             "bm25_chunks",
             ["chunk_id", "document_id", "chunk_index", "content", "token_count", "metadata"],
             [
-                indexed.Select(c => c.Chunk.Id).ToArray(),
-                indexed.Select(c => c.Chunk.DocumentId).ToArray(),
-                indexed.Select(c => c.Chunk.ChunkIndex).ToArray(),
-                indexed.Select(c => c.Chunk.Content).ToArray(),
-                indexed.Select(c => c.Chunk.TokenCount).ToArray(),
-                indexed.Select(c => c.Chunk.Metadata is { Count: > 0 } ? JsonSerializer.Serialize(c.Chunk.Metadata) : null).ToArray(),
+                chunks.Select(c => c.Chunk.Id).ToArray(),
+                chunks.Select(c => c.Chunk.DocumentId).ToArray(),
+                chunks.Select(c => c.Chunk.ChunkIndex).ToArray(),
+                chunks.Select(c => c.Chunk.Content).ToArray(),
+                chunks.Select(c => c.Chunk.TokenCount).ToArray(),
+                chunks.Select(c => c.Chunk.Metadata is { Count: > 0 } ? JsonSerializer.Serialize(c.Chunk.Metadata) : null).ToArray(),
             ],
             """
             ON CONFLICT (chunk_id) DO UPDATE SET
@@ -1241,7 +1246,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                 metadata = excluded.metadata
             """,
             cancellationToken).ConfigureAwait(false);
-        await WriteFilterableMetadataAsync(connection, [.. indexed.Select(c => c.Chunk)], cancellationToken).ConfigureAwait(false);
+        await WriteFilterableMetadataAsync(connection, [.. chunks.Select(c => c.Chunk)], cancellationToken).ConfigureAwait(false);
         await InsertRowsAsync(
             connection,
             "bm25_postings",
@@ -2170,7 +2175,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
     /// <summary>
     /// The postings <paramref name="chunk"/> would be written with under the configured analyzer and fields, in the form
     /// <see cref="ReadPostingKeysAsync"/> reads them back. Empty when its body analyzes to no terms: such a chunk is
-    /// not stored at all.
+    /// held without postings.
     /// </summary>
     private HashSet<string> ExpectedPostingKeys(DocumentChunk chunk)
     {
@@ -2474,10 +2479,10 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                 .ToList();
             var stored = await ReadPostingKeysAsync(
                 connection, [.. tokenized.Select(t => t.Chunk.Id)], configuredFieldsOnly: false, cancellationToken).ConfigureAwait(false);
-            // A chunk the definition produces no terms for leaves the index, so it is always written.
+            // A chunk the definition now produces no terms for has no posting keys, so it is written only when it still
+            // holds postings.
             var changed = tokenized
-                .Where(t => t.Terms.Count == 0
-                    || !PostingKeys(t.Terms, t.FieldTerms).SetEquals(stored.TryGetValue(t.Chunk.Id, out var held) ? held : []))
+                .Where(t => !PostingKeys(t.Terms, t.FieldTerms).SetEquals(stored.TryGetValue(t.Chunk.Id, out var held) ? held : []))
                 .ToList();
             if (changed.Count > 0)
                 await WriteBatchAsync(connection, changed, [], cancellationToken).ConfigureAwait(false);

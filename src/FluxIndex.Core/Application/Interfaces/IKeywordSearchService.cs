@@ -89,6 +89,11 @@ public interface IKeywordSearchService
     /// <para>
     /// Answers from the index's own table; an unknown document yields an empty list.
     /// </para>
+    /// <para>
+    /// Every chunk indexed for the document is returned, including one whose text analyzes to no terms. Such a chunk
+    /// never matches a search, but it is part of the document. Leaving it out would make the keyword leg disagree with
+    /// the vector leg for that document every time the two are compared.
+    /// </para>
     /// </remarks>
     /// <param name="documentId">The document whose chunk ids to return.</param>
     /// <param name="cancellationToken">Cancellation token.</param>

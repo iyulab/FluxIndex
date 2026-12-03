@@ -52,6 +52,32 @@ public abstract class KeywordSearchChunkIdentityContractSuite
     }
 
     [Fact]
+    public async Task AChunkWithNoTerms_IsHeldUnderItsId_ButNeverMatches()
+    {
+        // A caller that checks both legs of a document by id (an audit, a re-index that removes what it
+        // did not write again) needs every chunk it indexed to come back from GetChunkIdsByDocumentIdAsync.
+        // A chunk whose text analyzes to no terms is still a chunk of the document; it just has nothing to match.
+        var ct = TestContext.Current.CancellationToken;
+        var service = await CreateServiceAsync();
+
+        await service.IndexChunksAsync([CreateChunk("words", "alpha beta", 0), CreateChunk("rule", "--- | --- !!!", 1)], ct);
+
+        Assert.Equal(["rule", "words"], (await service.GetChunkIdsByDocumentIdAsync("doc-1", ct)).Order(StringComparer.Ordinal));
+        Assert.Equal("words", Assert.Single(await service.SearchAsync("alpha", cancellationToken: ct)).Chunk.Id);
+
+        // Re-indexed to text with terms, it matches; re-indexed back to none, it stays held and stops matching.
+        await service.IndexChunkAsync(CreateChunk("rule", "gamma", 1), ct);
+        Assert.Equal("rule", Assert.Single(await service.SearchAsync("gamma", cancellationToken: ct)).Chunk.Id);
+        await service.IndexChunkAsync(CreateChunk("rule", "... ???", 1), ct);
+        Assert.Empty(await service.SearchAsync("gamma", cancellationToken: ct));
+        Assert.Contains("rule", await service.GetChunkIdsByDocumentIdAsync("doc-1", ct));
+
+        // Removal takes it like any other chunk.
+        await service.DeleteChunksAsync(["rule"], ct);
+        Assert.Equal(["words"], await service.GetChunkIdsByDocumentIdAsync("doc-1", ct));
+    }
+
+    [Fact]
     public async Task ReplaceDocumentsAsync_ReplacesTheDocumentsChunks_AndLeavesOthers()
     {
         var ct = TestContext.Current.CancellationToken;
