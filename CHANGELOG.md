@@ -5,6 +5,11 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Dependencies
+- `Microsoft.Extensions.AI.Abstractions` 11.0.0 -> 11.0.1.
+
 ## [0.110.0] - 2026-12-04
 
 ### Fixed
