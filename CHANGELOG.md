@@ -9,6 +9,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Dependencies
 - `Microsoft.Extensions.AI.Abstractions` 11.0.0 -> 11.0.1.
+- Re-pinned third-party packages: `Microsoft.Extensions.AI.Abstractions` 11.0.1 -> 11.1.0, `Microsoft.Extensions.Caching.Memory` 11.0.0 -> 11.0.1, `Microsoft.Extensions.Caching.StackExchangeRedis` 11.0.0 -> 11.0.1, `Microsoft.Extensions.Configuration.Binder` 11.0.0 -> 11.0.1, `Microsoft.Extensions.DependencyInjection` 11.0.0 -> 11.0.1, `Microsoft.Extensions.DependencyInjection.Abstractions` 11.0.0 -> 11.0.1, `Microsoft.Extensions.Hosting` 11.0.0 -> 11.0.1, `Microsoft.Extensions.Hosting.Abstractions` 11.0.0 -> 11.0.1, `Microsoft.Extensions.Logging` 11.0.0 -> 11.0.1, `Microsoft.Extensions.Logging.Abstractions` 11.0.0 -> 11.0.1, `Microsoft.Extensions.Options` 11.0.0 -> 11.0.1.
 
 ## [0.110.0] - 2026-12-04
 
