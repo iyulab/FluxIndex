@@ -5,6 +5,11 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- **Breaking by observation: `PostgreSQLOptions.HnswIterativeScan = Off` turns iterative HNSW scans off on pgvector 1.0.** pgvector 1.0.0 enables iterative index scans by default. `Off` used to leave the setting to the server, so on 1.0 it meant "on": a filtered search kept scanning past `hnsw.ef_search` candidates. FluxIndex now sets `hnsw.iterative_scan = off` explicitly on pgvector 0.8.0 and later, so `Off` means the same on every version. The default (`StrictOrder`) and the other values are unchanged. On pgvector older than 0.8.0 nothing is set, and choosing `Off` still silences the "iterative scans unavailable" warning. **Migration**: a store that chose `Off` on pgvector 1.0 now gets the shorter filtered results `Off` describes. To keep scanning, choose `RelaxedOrder` or `StrictOrder`.
+
 ## [0.110.1] - 2026-12-10
 
 ### Dependencies

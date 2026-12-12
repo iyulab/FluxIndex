@@ -12,7 +12,9 @@ namespace FluxIndex.Storage.PostgreSQL;
 /// </summary>
 public enum HnswIterativeScan
 {
-    /// <summary>pgvector's own default: the scan stops at <c>hnsw.ef_search</c> candidates, so a metadata-filtered search can return fewer rows than exist.</summary>
+    /// <summary>No iterative scan: the scan stops at <c>hnsw.ef_search</c> candidates, so a metadata-filtered search can return
+    /// fewer rows than exist. Set explicitly on pgvector 0.8.0 and later (pgvector 1.0.0 turns iterative scans on by default),
+    /// so it means the same on every version.</summary>
     Off,
 
     /// <summary>Keeps scanning until the limit is met; rows may arrive slightly out of order, and the search puts them in order afterwards.</summary>
@@ -31,7 +33,10 @@ internal static partial class PgvectorSearchTuning
     private static readonly Version IterativeScanSince = new(0, 8, 0);
 
     // Per database: whether the installed pgvector knows the iterative-scan settings (a setting it does not know is an error).
-    private static readonly ConcurrentDictionary<string, bool> IterativeScanSupport = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (bool Supported, string? Installed)> IterativeScanSupport = new(StringComparer.Ordinal);
+
+    // Per database: whether the "iterative scans unavailable" warning was already logged.
+    private static readonly ConcurrentDictionary<string, bool> IterativeScanWarned = new(StringComparer.Ordinal);
 
     public static async Task<T> RunAsync<T>(
         DbContext context,
@@ -67,16 +72,26 @@ internal static partial class PgvectorSearchTuning
             settings.Add(("hnsw.ef_search", efSearch.ToString(CultureInfo.InvariantCulture)));
         }
 
-        var wantsIterative = options.HnswIterativeScan != HnswIterativeScan.Off || options.HnswMaxScanTuples is not null;
-        if (!wantsIterative || !await SupportsIterativeScanAsync(context, logger, cancellationToken))
+        // Off is set too, not left to the server: pgvector 1.0.0 turned iterative scans on by default, so leaving the
+        // setting alone made Off mean "on" there.
+        var (supported, installed) = await SupportsIterativeScanAsync(context, cancellationToken);
+        if (!supported)
         {
+            var wantsIterative = options.HnswIterativeScan != HnswIterativeScan.Off || options.HnswMaxScanTuples is not null;
+            if (wantsIterative && logger is not null && IterativeScanWarned.TryAdd(ConnectionKey(context), true))
+            {
+                LogIterativeScanUnavailable(logger, installed ?? "none");
+            }
+
             return settings;
         }
 
-        if (options.HnswIterativeScan != HnswIterativeScan.Off)
+        settings.Add(("hnsw.iterative_scan", options.HnswIterativeScan switch
         {
-            settings.Add(("hnsw.iterative_scan", options.HnswIterativeScan == HnswIterativeScan.StrictOrder ? "strict_order" : "relaxed_order"));
-        }
+            HnswIterativeScan.StrictOrder => "strict_order",
+            HnswIterativeScan.RelaxedOrder => "relaxed_order",
+            _ => "off",
+        }));
 
         if (options.HnswMaxScanTuples is { } maxScanTuples)
         {
@@ -86,9 +101,11 @@ internal static partial class PgvectorSearchTuning
         return settings;
     }
 
-    private static async Task<bool> SupportsIterativeScanAsync(DbContext context, ILogger? logger, CancellationToken cancellationToken)
+    private static string ConnectionKey(DbContext context) => context.Database.GetConnectionString() ?? string.Empty;
+
+    private static async Task<(bool Supported, string? Installed)> SupportsIterativeScanAsync(DbContext context, CancellationToken cancellationToken)
     {
-        var key = context.Database.GetConnectionString() ?? string.Empty;
+        var key = ConnectionKey(context);
         if (IterativeScanSupport.TryGetValue(key, out var known))
         {
             return known;
@@ -100,13 +117,8 @@ internal static partial class PgvectorSearchTuning
         var supported = installed is not null
             && Version.TryParse(installed, out var version)
             && version >= IterativeScanSince;
-        IterativeScanSupport[key] = supported;
-        if (!supported && logger is not null)
-        {
-            LogIterativeScanUnavailable(logger, installed ?? "none");
-        }
-
-        return supported;
+        IterativeScanSupport[key] = (supported, installed);
+        return (supported, installed);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "pgvector {Version} is installed; iterative HNSW scans need 0.8.0, so a metadata-filtered vector search can return fewer rows than topK while more match. Upgrade pgvector, or set PostgreSQLOptions.HnswIterativeScan to Off to silence this.")]
