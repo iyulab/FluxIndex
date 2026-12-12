@@ -16,7 +16,11 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   `HybridSearchOptions.FusionMethod`/`VectorWeight`/`SparseWeight` (from the SDK: `SearchOptions.FusionMethod`/`VectorWeight`/
   `KeywordWeight`/`RrfK` on `Retriever.SearchAsync`) and they are used as given; leave any unset and the service chooses it per query (Dynamic Alpha Tuning with `EnableDynamicAlphaTuning`, otherwise a query heuristic).
   Each `IHybridSearchService` result's `Fusion` reports the method, weights and who chose them (the SDK's
-  `Retriever.SearchAsync` results do not carry it — resolve `IHybridSearchService` to read it). Whole-strategy choice:
+  `Retriever.SearchAsync` results do not carry it — resolve `IHybridSearchService` to read it).
+  **Per-document priors**: `HybridSearchOptions.DocumentPriors` (document id → a value in [-1, 1], scaled by `PriorWeight`) adds
+  your own signal about a document (feedback, freshness, a pin) before the `MaxResults` cut. +1 is worth one leg's top hit under
+  whichever fusion method runs. A document with a positive prior that no leg found is searched for under the same scope and
+  competes with its own similarity. Each hit reports `PriorContribution` (`IHybridSearchService` only). Whole-strategy choice:
   `context.AdaptiveSearchAsync(query)` (registered by the builder; `AdaptiveSearchWithStrategyAsync` forces a strategy).
   It runs `DirectVector`, `KeywordOnly`, `Hybrid`, `MultiQuery` or `TwoStage`; a forced strategy outside that set runs as
   `Hybrid`. `AdaptiveSearchResult.UsedStrategy` is the strategy that produced the results (after any fallback),

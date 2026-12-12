@@ -82,6 +82,7 @@ public partial class HybridSearchService : IHybridSearchService
             return Array.Empty<HybridSearchResult>();
 
         options ??= new HybridSearchOptions();
+        HybridFusion.ValidatePriors(options.DocumentPriors, options.PriorWeight);
 
         if (_logger.IsEnabled(LogLevel.Information))
             LogHybridSearch16(_logger, query);
@@ -108,7 +109,7 @@ public partial class HybridSearchService : IHybridSearchService
 
             await Task.WhenAll(vectorTask, sparseTask, graphTask);
 
-            var vectorResults = await vectorTask;
+            var (vectorResults, queryEmbedding) = await vectorTask;
             var sparseResults = await sparseTask;
             var graphResults = await graphTask;
 
@@ -121,7 +122,17 @@ public partial class HybridSearchService : IHybridSearchService
                 LogGraphLegResults(_logger, graphResults.Count);
 
             // 3. 결과 융합
-            var fusedResults = HybridFusion.Fuse(vectorResults, sparseResults, graphResults, fusion, options.MaxResults, options.MinFusedScore);
+            // A document with a positive prior that no leg found is searched for under the same scope and merged into the
+            // vector leg by its real similarity.
+            if (queryEmbedding is not null && options.DocumentPriors is { Count: > 0 })
+            {
+                vectorResults = await PullInPriorDocumentsAsync(
+                    queryEmbedding, options, vectorResults, sparseResults, graphResults, searchToken);
+            }
+
+            var fusedResults = HybridFusion.Fuse(
+                vectorResults, sparseResults, graphResults, fusion, options.MaxResults, options.MinFusedScore,
+                options.DocumentPriors, options.PriorWeight);
 
             stopwatch.Stop();
             LogHybridSearch12(_logger, fusedResults.Count, stopwatch.ElapsedMilliseconds);
@@ -276,7 +287,7 @@ public partial class HybridSearchService : IHybridSearchService
 
     #region Private Methods
 
-    private async Task<IReadOnlyList<VectorSearchResult>> ExecuteVectorSearchAsync(
+    private async Task<(IReadOnlyList<VectorSearchResult> Results, float[]? Embedding)> ExecuteVectorSearchAsync(
         string query,
         HybridSearchOptions options,
         CancellationToken cancellationToken)
@@ -284,7 +295,7 @@ public partial class HybridSearchService : IHybridSearchService
         // Keyword-only context: no vector leg to run. Skipped explicitly rather than through the failure handler below,
         // which exists for a vector backend that errors, not for one that was never configured.
         if (FluxIndex.Core.Application.Services.NoEmbeddingService.IsKeywordOnly(_embeddingService))
-            return [];
+            return ([], null);
 
         try
         {
@@ -327,14 +338,85 @@ public partial class HybridSearchService : IHybridSearchService
                 Distance = 1.0 - item.Score // 점수를 거리로 변환
             }).ToList();
 
-            return results;
+            return (results, embedding);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             LogHybridSearch5(_logger, ex);
-            return Array.Empty<VectorSearchResult>();
+            return (Array.Empty<VectorSearchResult>(), null);
         }
     }
+
+    /// <summary>
+    /// Searches the vector leg once more for the documents with a positive prior that no leg found - same embedding, same
+    /// scope narrowed to those documents - and merges the best chunk of each into the leg by its score, re-ranked.
+    /// </summary>
+    private async Task<IReadOnlyList<VectorSearchResult>> PullInPriorDocumentsAsync(
+        float[] embedding,
+        HybridSearchOptions options,
+        IReadOnlyList<VectorSearchResult> vectorResults,
+        IReadOnlyList<SparseSearchResult> sparseResults,
+        IReadOnlyList<GraphChunkHit> graphResults,
+        CancellationToken cancellationToken)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var hit in vectorResults) found.Add(hit.DocumentChunk.DocumentId);
+        foreach (var hit in sparseResults) found.Add(hit.Chunk.DocumentId);
+        foreach (var hit in graphResults) found.Add(hit.Chunk.DocumentId);
+
+        var scope = new Dictionary<string, object>(options.EffectiveVectorFilters);
+        var allowed = scope.TryGetValue(FilterKeys.DocumentId, out var scoped) ? DocumentIdsOf(scoped) : null;
+
+        var wanted = options.DocumentPriors!
+            .Where(p => p.Value > 0 && !found.Contains(p.Key) && (allowed is null || allowed.Contains(p.Key)))
+            .OrderByDescending(p => p.Value)
+            .ThenBy(p => p.Key, StringComparer.Ordinal)
+            .Take(Math.Max(options.MaxResults, 0))
+            .Select(p => p.Key)
+            .ToList();
+        if (wanted.Count == 0)
+            return vectorResults;
+
+        scope[FilterKeys.DocumentId] = wanted;
+        try
+        {
+            // A few chunks per document, so one document's chunks do not crowd out another document's best one.
+            var hits = await _vectorStore.SearchAsync(
+                embedding, wanted.Count * 3, (float)options.VectorOptions.MinScore, scope, cancellationToken);
+            var known = new HashSet<string>(vectorResults.Select(hit => hit.DocumentChunk.Id), StringComparer.Ordinal);
+            var pulled = hits
+                .GroupBy(chunk => chunk.DocumentId, StringComparer.Ordinal)
+                .Select(group => group.OrderByDescending(chunk => chunk.Score ?? 0f).First())
+                .Where(chunk => !known.Contains(chunk.Id));
+
+            return vectorResults
+                .Select(hit => (Chunk: hit.DocumentChunk, hit.Score))
+                .Concat(pulled.Select(chunk => (Chunk: chunk, Score: (double)(chunk.Score ?? 0f))))
+                .OrderByDescending(item => item.Score)
+                .Select((item, index) => new VectorSearchResult
+                {
+                    DocumentChunk = item.Chunk,
+                    Score = item.Score,
+                    Rank = index + 1,
+                    Distance = 1.0 - item.Score,
+                })
+                .ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            LogHybridSearch5(_logger, ex);
+            return vectorResults;
+        }
+    }
+
+    // The document ids a document_id filter value admits: a scalar or a collection (match any).
+    private static HashSet<string> DocumentIdsOf(object value) => value switch
+    {
+        string single => new HashSet<string>([single], StringComparer.Ordinal),
+        System.Collections.IEnumerable many => new HashSet<string>(
+            many.Cast<object?>().Where(v => v is not null).Select(v => v!.ToString()!), StringComparer.Ordinal),
+        _ => new HashSet<string>([value.ToString()!], StringComparer.Ordinal),
+    };
 
     /// <summary>
     /// 양자화 검색 실행 (Two-Stage: 양자화 검색 → 리랭킹)

@@ -49,6 +49,13 @@ public record HybridSearchResult
     public int GraphRank { get; init; } = int.MaxValue;
 
     /// <summary>
+    /// What the caller's document prior (<see cref="HybridSearchOptions.DocumentPriors"/>) added to <see cref="FusedScore"/>
+    /// for this row: negative when it pushed the row down, 0 when the row's document had no prior. The fused score before
+    /// the prior is <c>FusedScore - PriorContribution</c>.
+    /// </summary>
+    public double PriorContribution { get; init; }
+
+    /// <summary>
     /// 최종 융합 순위
     /// </summary>
     public int FusedRank { get; init; }
@@ -215,6 +222,37 @@ public record HybridSearchOptions
     /// 최소 융합 점수
     /// </summary>
     public double MinFusedScore { get; set; }
+
+    /// <summary>
+    /// A signed adjustment per document, keyed by the chunk's <c>DocumentId</c> (the field the <c>document_id</c> filter key
+    /// reads): the caller's own signal about a document — feedback, freshness, a pin — whose meaning the library does not
+    /// know. Each value is a finite number in [-1, 1]; anything else throws <see cref="ArgumentOutOfRangeException"/>. Null
+    /// (the default) changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A prior is not added raw: every row of the document gets <c>PriorWeight × prior × unit</c>, where <c>unit</c> is what
+    /// a leg's first-ranked hit is worth under the fusion method that ran — <c>1 / (RrfK + 1)</c> for RRF, 1 for the
+    /// normalised methods. So +1 means "worth one leg's top hit" whichever method runs. It is added after fusion and before
+    /// <see cref="MinFusedScore"/> and the <see cref="MaxResults"/> cut, so a negative prior frees the slot rather than only
+    /// moving the row down.
+    /// </para>
+    /// <para>
+    /// A document with a positive prior and no chunk among the legs' candidates is pulled in: the vector leg is searched
+    /// once more with the same query and the same scope (<see cref="EffectiveVectorFilters"/>, narrowed to those documents),
+    /// and the best chunk of each is merged into the leg by its real similarity — so a scope always holds and the document
+    /// competes with its own relevance. At most <see cref="MaxResults"/> documents are pulled, largest prior first. The
+    /// keyword leg is not widened. Each hit reports what was added in <see cref="HybridSearchResult.PriorContribution"/>.
+    /// Applied by <see cref="Application.Interfaces.IHybridSearchService.SearchAsync"/>.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyDictionary<string, double>? DocumentPriors { get; set; }
+
+    /// <summary>
+    /// Scales every <see cref="DocumentPriors"/> value; 1 (the default) means a prior of +1 is worth one leg's top hit.
+    /// Must be finite and not negative, or the search throws <see cref="ArgumentOutOfRangeException"/>.
+    /// </summary>
+    public double PriorWeight { get; set; } = 1.0;
 
     /// <summary>
     /// Time limit for the whole search in milliseconds — fusion selection, both legs and fusion. A search that does not

@@ -51,7 +51,36 @@ public static class HybridFusion
         AppliedFusion fusion,
         int maxResults,
         double minFusedScore)
+        => Fuse(vectorResults, sparseResults, graphResults, fusion, maxResults, minFusedScore, null, 1.0);
+
+    /// <summary>
+    /// Fuses the legs as the overload without priors does, then adds each row's document prior before
+    /// <paramref name="minFusedScore"/> and the <paramref name="maxResults"/> cut (see
+    /// <see cref="HybridSearchOptions.DocumentPriors"/> for the scale).
+    /// </summary>
+    /// <param name="vectorResults">Vector-leg hits, best first.</param>
+    /// <param name="sparseResults">Keyword-leg hits, best first.</param>
+    /// <param name="graphResults">Graph-leg hits, best first; empty when the graph leg is off.</param>
+    /// <param name="fusion">The method, weights and RRF constant to apply.</param>
+    /// <param name="maxResults">Rows to keep after ordering.</param>
+    /// <param name="minFusedScore">Rows below this fused score (prior included) are dropped.</param>
+    /// <param name="documentPriors">A value in [-1, 1] per document id; null or empty adds nothing.</param>
+    /// <param name="priorWeight">Scales every prior; finite and not negative.</param>
+    /// <returns>Rows ordered by fused score (prior included), ranked from 1, each reporting its
+    /// <see cref="HybridSearchResult.PriorContribution"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">A prior outside [-1, 1] or not finite, or a negative or non-finite
+    /// <paramref name="priorWeight"/>.</exception>
+    public static IReadOnlyList<HybridSearchResult> Fuse(
+        IReadOnlyList<VectorSearchResult> vectorResults,
+        IReadOnlyList<SparseSearchResult> sparseResults,
+        IReadOnlyList<GraphChunkHit> graphResults,
+        AppliedFusion fusion,
+        int maxResults,
+        double minFusedScore,
+        IReadOnlyDictionary<string, double>? documentPriors,
+        double priorWeight)
     {
+        ValidatePriors(documentPriors, priorWeight);
         ArgumentNullException.ThrowIfNull(vectorResults);
         ArgumentNullException.ThrowIfNull(sparseResults);
         ArgumentNullException.ThrowIfNull(graphResults);
@@ -65,6 +94,8 @@ public static class HybridFusion
         var rows = FuseWith(vectorResults, sparseResults, fusion);
         if (graphResults.Count > 0)
             rows = WithGraphLeg(rows, graphResults, fusion);
+        if (documentPriors is { Count: > 0 })
+            rows = WithPriors(rows, documentPriors, priorWeight * PriorUnit(fusion));
         var fused = OrderAndLimitResults(rows, maxResults, minFusedScore);
         return WithConfidence(fused, vectorResults, sparseResults);
     }
@@ -75,6 +106,47 @@ public static class HybridFusion
     /// </summary>
     public static bool AcceptsGraphLeg(FusionMethod method) =>
         method is not (FusionMethod.Product or FusionMethod.HarmonicMean);
+
+    /// <summary>
+    /// Throws when <paramref name="documentPriors"/> or <paramref name="priorWeight"/> is outside what
+    /// <see cref="HybridSearchOptions.DocumentPriors"/> accepts.
+    /// </summary>
+    /// <param name="documentPriors">The priors to check; null is valid.</param>
+    /// <param name="priorWeight">The weight to check.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A prior outside [-1, 1] or not finite, or a negative or non-finite
+    /// weight.</exception>
+    public static void ValidatePriors(IReadOnlyDictionary<string, double>? documentPriors, double priorWeight)
+    {
+        if (!double.IsFinite(priorWeight) || priorWeight < 0)
+            throw new ArgumentOutOfRangeException(nameof(priorWeight), priorWeight,
+                "PriorWeight must be a finite number of 0 or more.");
+        if (documentPriors is null)
+            return;
+        foreach (var (documentId, prior) in documentPriors)
+        {
+            if (!double.IsFinite(prior) || prior < -1 || prior > 1)
+                throw new ArgumentOutOfRangeException(nameof(documentPriors), prior,
+                    $"The prior of document '{documentId}' must be a finite number in [-1, 1].");
+        }
+    }
+
+    // What a leg's first-ranked hit is worth under the method: 1/(k+1) for RRF, 1 for the normalised methods.
+    private static double PriorUnit(AppliedFusion fusion) =>
+        fusion.Method == FusionMethod.RRF ? 1.0 / (fusion.RrfK + 1) : 1.0;
+
+    private static List<HybridSearchResult> WithPriors(
+        IEnumerable<HybridSearchResult> rows,
+        IReadOnlyDictionary<string, double> documentPriors,
+        double scale)
+    {
+        return rows.Select(row =>
+        {
+            if (row.Chunk.DocumentId is not { } documentId || !documentPriors.TryGetValue(documentId, out var prior) || prior == 0)
+                return row;
+            var contribution = scale * prior;
+            return row with { FusedScore = row.FusedScore + contribution, PriorContribution = contribution };
+        }).ToList();
+    }
 
     private static List<HybridSearchResult> WithGraphLeg(
         IEnumerable<HybridSearchResult> rows,
