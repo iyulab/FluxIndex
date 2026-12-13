@@ -448,8 +448,8 @@ builder.UseMemoryCache(maxCacheSize: 5000);
 ```csharp
 builder.WithSearchOptions(
     defaultMaxResults: 10,     // used by SearchAsync/HybridSearchAsync/KeywordSearchAsync/FindSimilarAsync
-    defaultMinScore: 0.5f);    // when the call omits maxResults / minScore (SearchAsync only for minScore;
-                               // default without this call: 10 / 0.2)
+    defaultMinScore: 0.5f);    // when the call omits maxResults / minScore (SearchAsync only for minScore);
+                               // an argument you omit here keeps its default: 10 / 0.2
 
 builder.WithChunking(
     chunkSize: 512,        // characters, not tokens — applies to Indexer.IndexDocumentAsync(string content, ...)

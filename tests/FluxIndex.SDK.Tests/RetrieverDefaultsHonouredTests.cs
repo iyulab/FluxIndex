@@ -60,4 +60,29 @@ public class RetrieverDefaultsHonouredTests
         var viaClass = await context.SearchAsync("retrieval defaults", minScore: 0f, cancellationToken: TestContext.Current.CancellationToken);
         viaInterface.Should().HaveCount(viaClass.Count(), "interface and class no longer carry different default thresholds");
     }
+
+    [Fact]
+    public async Task WithSearchOptions_GivenOnlyAResultCount_KeepsTheDefaultScoreFloor()
+    {
+        // The builder used to write 0.5 for an omitted defaultMinScore while RetrieverOptions says 0.2: setting only the
+        // result count silently raised the score floor. A search that passes 0.2 explicitly is what the default must equal.
+        var onlyCount = await ContextWithFiveDocumentsAsync(b => b.WithSearchOptions(defaultMaxResults: 5));
+        var untouched = await ContextWithFiveDocumentsAsync();
+
+        var byDefault = await onlyCount.Retriever.SearchAsync("retrieval defaults", cancellationToken: TestContext.Current.CancellationToken);
+        var atDefaultFloor = await untouched.Retriever.SearchAsync("retrieval defaults", maxResults: 5, cancellationToken: TestContext.Current.CancellationToken);
+
+        byDefault.Select(r => r.DocumentChunk.DocumentId).Should().Equal(atDefaultFloor.Select(r => r.DocumentChunk.DocumentId));
+        ((FluxIndexContext)onlyCount).Retriever.Options.DefaultMinScore.Should().Be(new RetrieverOptions().DefaultMinScore);
+    }
+
+    [Fact]
+    public void WithSearchOptions_GivenOnlyAScoreFloor_KeepsTheDefaultResultCount()
+    {
+        var context = FluxIndexContext.CreateBuilder().UseInMemoryEmbedding().SuppressStartupMessages()
+            .WithSearchOptions(defaultMinScore: 0.4f).Build();
+
+        context.Retriever.Options.DefaultMaxResults.Should().Be(new RetrieverOptions().DefaultMaxResults);
+        context.Retriever.Options.DefaultMinScore.Should().Be(0.4f);
+    }
 }

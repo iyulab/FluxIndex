@@ -523,12 +523,16 @@ public class FluxIndexContextBuilder
     }
 
     /// <summary>
-    /// 검색 옵션 설정
+    /// 검색 옵션 설정. 넘긴 값만 바꾸고, 생략한 값은 <see cref="RetrieverOptions"/> 의 기본(10 / 0.2)을 그대로 둔다.
     /// </summary>
-    public FluxIndexContextBuilder WithSearchOptions(int defaultMaxResults = 10, float defaultMinScore = 0.5f)
+    /// <param name="defaultMaxResults">호출이 <c>maxResults</c> 를 생략할 때의 최대 결과 수. 생략하면 바꾸지 않는다.</param>
+    /// <param name="defaultMinScore">호출이 <c>minScore</c> 를 생략할 때의 최소 유사도. 생략하면 바꾸지 않는다.</param>
+    public FluxIndexContextBuilder WithSearchOptions(int? defaultMaxResults = null, float? defaultMinScore = null)
     {
-        _retrieverOptions.DefaultMaxResults = defaultMaxResults;
-        _retrieverOptions.DefaultMinScore = defaultMinScore;
+        if (defaultMaxResults is { } maxResults)
+            _retrieverOptions.DefaultMaxResults = maxResults;
+        if (defaultMinScore is { } minScore)
+            _retrieverOptions.DefaultMinScore = minScore;
 
         return this;
     }

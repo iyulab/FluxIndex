@@ -5,6 +5,11 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Breaking: `WithSearchOptions` changes only the values you pass.** Its parameters are now `int? defaultMaxResults = null, float? defaultMinScore = null`. Previously an omitted `defaultMinScore` was written as 0.5, while a builder that never called `WithSearchOptions` used 0.2 - so `WithSearchOptions(defaultMaxResults: 5)` also raised the score floor. An omitted argument now keeps the `RetrieverOptions` default (10 / 0.2). Migration: a caller that relied on the 0.5 floor passes `defaultMinScore: 0.5f`; code compiled against the old signature must be rebuilt.
+
 ## [0.111.0] - 2026-12-13
 
 ### Added
