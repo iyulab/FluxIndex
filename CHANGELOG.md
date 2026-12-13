@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.111.0] - 2026-12-13
 
 ### Added
 - **A hybrid search can take a signed prior per document and apply it before the top-N cut.** `HybridSearchOptions.DocumentPriors` maps a document id to a value in [-1, 1], scaled by `PriorWeight` (default 1). The prior is added to every row of that document after fusion and before `MinFusedScore` and `MaxResults`. +1 is worth one leg's first-ranked hit under the method that ran: `1/(RrfK+1)` for RRF, 1 for the normalised methods. A negative prior can therefore free a slot instead of only moving a row down. A document with a positive prior that no leg found is searched for once more on the vector leg, with the same query and the same scope narrowed to those documents. The best chunk of each such document is merged into the leg by its real similarity, at most `MaxResults` documents, largest prior first. A filter, or your own `document_id` scope, still decides what can appear. `HybridSearchResult.PriorContribution` reports what was added; the fused score before the prior is `FusedScore - PriorContribution`. A value outside [-1, 1], a non-finite value, or a negative `PriorWeight` throws `ArgumentOutOfRangeException`. `HybridFusion.Fuse` has an overload that takes the priors, and `HybridFusion.ValidatePriors` checks them.
