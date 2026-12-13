@@ -35,6 +35,7 @@ jobs:
       uses: actions/setup-dotnet@v5
       with:
         dotnet-version: '10.0.x'
+        global-json-file: global.json
 
     - name: Restore dependencies
       run: dotnet restore tests/FluxIndex.Storage.PostgreSQL.Tests/FluxIndex.Storage.PostgreSQL.Tests.csproj --ignore-failed-sources
