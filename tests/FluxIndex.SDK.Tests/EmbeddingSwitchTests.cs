@@ -403,6 +403,58 @@ public sealed class EmbeddingSwitchTests : IAsyncDisposable
         await store.Received(1).StoreInSpaceAsync(Arg.Any<EmbeddingIdentity>(), Arg.Any<IReadOnlyList<DocumentChunk>>(), Arg.Any<CancellationToken>());
     }
 
+    private FluxIndexContext VecContext(FakeEmbedder embedder)
+    {
+        var context = (FluxIndexContext)FluxIndexContext.CreateBuilder()
+            .UseEmbeddingService(embedder)
+            .SuppressStartupMessages()
+            .ConfigureServices(services => services.AddSQLiteVecVectorStore(o =>
+            {
+                o.DatabasePath = _db;
+                o.UseSQLiteVec = true;
+                o.VectorDimension = embedder.GetEmbeddingDimension();
+                o.FallbackToInMemoryOnError = false;
+            }))
+            .Build();
+        _contexts.Add(context);
+        return context;
+    }
+
+    private static async Task<bool> SqliteVecAvailableAsync()
+    {
+        var options = Microsoft.Extensions.Options.Options.Create(new SQLiteVecOptions { FallbackToInMemoryOnError = true });
+        var loader = new SQLiteVecExtensionLoader(Microsoft.Extensions.Logging.Abstractions.NullLogger<SQLiteVecExtensionLoader>.Instance, options);
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        return await loader.LoadExtensionAsync(connection, Ct);
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task ASqliteVecDatabase_SwitchesToB_AndAStoreStillBoundToAIsRefused()
+    {
+        if (!await SqliteVecAvailableAsync())
+            Assert.Skip("The sqlite-vec native extension is not available on this machine.");
+        var a = new FakeEmbedder("model-a", 4);
+        var b = new FakeEmbedder("model-b", 8);
+        var contextA = VecContext(a);
+        await IndexAsync(contextA, 6);
+        var stale = BoundStore(VecContext(a), a);
+        var chunks = await stale.CountAsync(Ct);
+
+        var result = await contextA.Indexer.SwitchEmbeddingAsync(b, new EmbeddingSwitchOptions { BatchSize = 4 }, Ct);
+
+        result.Outcome.Should().Be(EmbeddingSwitchOutcome.Switched);
+        result.Embedded.Should().Be(chunks);
+        var storeB = BoundStore(VecContext(b), b);
+        (await storeB.GetRecordedIdentityAsync(Ct)).Should().Be(b.GetIdentity());
+        var target = (await storeB.GetByDocumentIdAsync("d03", Ct)).First();
+        var hits = (await storeB.SearchAsync(b.Embed(target.Content), topK: 1, cancellationToken: Ct)).ToList();
+        hits.Should().ContainSingle().Which.Id.Should().Be(target.Id);
+        await stale.Awaiting(s => s.SearchAsync(a.Embed(target.Content), topK: 1, cancellationToken: Ct))
+            .Should().ThrowAsync<EmbeddingModelMismatchException>();
+        (await contextA.Indexer.SwitchEmbeddingAsync(b, cancellationToken: Ct)).Outcome.Should().Be(EmbeddingSwitchOutcome.AlreadyCurrent);
+        (await contextA.Indexer.DropEmbeddingSpaceAsync(a.GetIdentity(), Ct)).Should().BeTrue();
+    }
+
     /// <summary>
     /// Deterministic vectors from SHA-256 of model and text (never <c>string.GetHashCode</c>, which differs per process).
     /// </summary>

@@ -105,6 +105,11 @@ public partial class SQLiteVecVectorStore
 
         await _extensionLoader.LoadExtensionAsync(connection, cancellationToken);
 
+        // The active embedding space of a database that switched models is not a collection to drop: every search reads it.
+        if (string.Equals(await SwitchManagedActiveTableAsync(context, cancellationToken), collectionName, StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                $"'{collectionName}' holds the active embedding space and cannot be deleted; switch to another model first, or clear the store.");
+
         // Check existence
         using var checkCmd = connection.CreateCommand();
         checkCmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name";

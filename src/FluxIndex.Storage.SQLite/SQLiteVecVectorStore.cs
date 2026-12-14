@@ -162,6 +162,8 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
 
                 try
                 {
+                    await ThrowIfSwitchedAwayAsync(context, cancellationToken);
+
                     // 1. 메타데이터 저장 — re-storing an id is an update, not a second row. AsTracking is
                     // load-bearing: the context is NoTracking, so a plain query returns a detached instance
                     // whose edits SaveChanges would never see.
@@ -198,6 +200,9 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
                     // no longer describes the row's content.
                     if (chunk.Embedding != null && VecTableActive)
                     {
+                        // Every space's vector of a re-stored chunk goes: it may describe text the chunk no longer has.
+                        if (existing != null)
+                            await context.DeleteVectorFromVecTableAsync(id, cancellationToken);
                         await context.StoreVectorInVecTableAsync(id, chunk.Embedding, cancellationToken);
                         await WriteVectorSpacesAsync(context, [(id, chunk.VectorSpaceRevision)], cancellationToken);
                         await RecordBoundIdentityAsync(context, cancellationToken);
@@ -422,6 +427,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
     /// </summary>
     private async Task<List<string>> WriteChunksAsync(SQLiteVecDbContext context, IReadOnlyList<DocumentChunk> chunkList, CancellationToken cancellationToken)
     {
+        await ThrowIfSwitchedAwayAsync(context, cancellationToken);
         var ids = new List<string>(chunkList.Count);
         var entities = new List<VectorChunkEntity>(chunkList.Count);
         var vectorBatch = new List<(string Id, float[] Embedding)>();
@@ -733,6 +739,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             }
 
             await using var context = await OpenContextAsync(cancellationToken);
+            await ThrowIfSwitchedAwayAsync(context, cancellationToken);
             return await SearchWithSQLiteVecAsync(context, queryEmbedding, topK, minScore, filters, cancellationToken);
         }
         catch (Exception ex) when (ex is not SQLiteVecExtensionLostException
@@ -1130,6 +1137,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             var vectorResults = new Dictionary<string, (int Rank, DocumentChunk Chunk, float VectorScore)>();
             if (VecTableActive && queryEmbedding != null && queryEmbedding.Length > 0)
             {
+                await ThrowIfSwitchedAwayAsync(context, cancellationToken);
                 var vectorChunks = await SearchWithSQLiteVecAsync(context, queryEmbedding, topK * 2, minScore, filters, cancellationToken);
                 int rank = 1;
                 foreach (var chunk in vectorChunks)
@@ -1416,6 +1424,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             {
                 await using var context = await OpenContextAsync(cancellationToken);
                 using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+                await ThrowIfSwitchedAwayAsync(context, cancellationToken);
 
                 try
                 {
@@ -1480,6 +1489,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             {
                 await using var context = await OpenContextAsync(cancellationToken);
                 using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+                await ThrowIfSwitchedAwayAsync(context, cancellationToken);
 
                 try
                 {
@@ -1561,6 +1571,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
         {
             await using var context = await OpenContextAsync(cancellationToken);
             using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+            await ThrowIfSwitchedAwayAsync(context, cancellationToken);
             try
             {
                 var deleteMatcher = MetadataFilterMatcher.Compile(filters);
@@ -1631,6 +1642,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
         {
             await using var context = await OpenContextAsync(cancellationToken);
             using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+            await ThrowIfSwitchedAwayAsync(context, cancellationToken);
             try
             {
                 var rows = await context.VectorChunks
@@ -1755,6 +1767,8 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
                     if (entity == null)
                         return false;
 
+                    await ThrowIfSwitchedAwayAsync(context, cancellationToken);
+                    var textChanged = !string.Equals(entity.Content, chunk.Content, StringComparison.Ordinal);
                     entity.Content = chunk.Content;
                     entity.TokenCount = chunk.TokenCount;
                     entity.Metadata = MetadataHelper.ForStorage(chunk);
@@ -1762,8 +1776,15 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
                     // 벡터 업데이트
                     if (chunk.Embedding != null && VecTableActive)
                     {
+                        // Every space's vector goes first: another space's vector may describe the previous text.
+                        await context.DeleteVectorFromVecTableAsync(chunk.Id, cancellationToken);
                         await context.StoreVectorInVecTableAsync(chunk.Id, chunk.Embedding, cancellationToken);
                         await WriteVectorSpacesAsync(context, [(chunk.Id, chunk.VectorSpaceRevision)], cancellationToken);
+                    }
+                    else if (textChanged && VecTableActive)
+                    {
+                        // No new vector: the active space keeps its vector as before, the other spaces lose theirs.
+                        await context.DeleteVectorFromVecTablesExceptAsync(chunk.Id, _options.GetVecTableName(), cancellationToken);
                     }
 
                     // An update that changes nothing is a legitimate no-op; an update that had
@@ -1866,8 +1887,26 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
                     // 메타데이터 테이블 클리어
                     context.VectorChunks.RemoveRange(context.VectorChunks.AsTracking());
                     await EnsureIdentityTableAsync(context, cancellationToken);
+                    if (_sqliteVecAvailable)
+                    {
+                        // Every embedding space a switch built or left behind goes too; the next write starts a fresh index.
+                        foreach (var fingerprint in await context.Database
+                                     .SqlQuery<string>($"SELECT substr(store_key, {SpaceKeyPrefix.Length + 1}) AS \"Value\" FROM fluxindex_vector_identity WHERE substr(store_key, 1, {SpaceKeyPrefix.Length}) = {SpaceKeyPrefix}")
+                                     .ToListAsync(cancellationToken))
+                        {
+                            // The bound model's own table was emptied above and stays: this instance keeps writing to it.
+                            if (!IsFingerprint(fingerprint) || fingerprint == _options.EmbeddingFingerprint)
+                                continue;
+                            // fingerprint passed IsFingerprint (8 hex characters); safe in a table name.
+                            var dropSql = $"DROP TABLE IF EXISTS chunk_embeddings_{fingerprint}";
+                            await context.Database.ExecuteSqlRawAsync(dropSql, cancellationToken);
+                            await EnsureVectorSpaceTableAsync(context, cancellationToken);
+                            await context.Database.ExecuteSqlAsync(
+                                $"DELETE FROM fluxindex_vector_space WHERE fingerprint = {fingerprint}", cancellationToken);
+                        }
+                    }
                     await context.Database.ExecuteSqlAsync(
-                        $"DELETE FROM fluxindex_vector_identity WHERE store_key = {IdentityStoreKey}", cancellationToken);
+                        $"DELETE FROM fluxindex_vector_identity WHERE store_key = {IdentityStoreKey} OR store_key = {ActivePointerKey} OR substr(store_key, 1, {SpaceKeyPrefix.Length}) = {SpaceKeyPrefix}", cancellationToken);
                     await context.SaveChangesAsync(cancellationToken);
                     await transaction.CommitAsync(cancellationToken);
 
@@ -2089,9 +2128,15 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             cancellationToken);
 
     /// <summary>Records the revision each written vector was computed in (null = not reported) for the bound fingerprint.</summary>
-    private async Task WriteVectorSpacesAsync(SQLiteVecDbContext context, List<(string Id, string? Revision)> rows, CancellationToken cancellationToken)
+    private Task WriteVectorSpacesAsync(SQLiteVecDbContext context, List<(string Id, string? Revision)> rows, CancellationToken cancellationToken) =>
+        _options.EmbeddingFingerprint is { } fingerprint
+            ? WriteVectorSpacesAsync(context, fingerprint, rows, cancellationToken)
+            : Task.CompletedTask;
+
+    /// <summary>Records the revision each written vector was computed in (null = not reported) for <paramref name="fingerprint"/>'s vec0 table.</summary>
+    private static async Task WriteVectorSpacesAsync(SQLiteVecDbContext context, string fingerprint, List<(string Id, string? Revision)> rows, CancellationToken cancellationToken)
     {
-        if (rows.Count == 0 || _options.EmbeddingFingerprint is not { } fingerprint)
+        if (rows.Count == 0)
             return;
 
         await EnsureVectorSpaceTableAsync(context, cancellationToken);
@@ -2256,12 +2301,10 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
     public async Task<EmbeddingIdentity?> GetRecordedIdentityAsync(CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
+        if (!_sqliteVecAvailable && _options.FallbackToInMemoryOnError)
+            return await _fallbackStore.Value.GetRecordedIdentityAsync(cancellationToken);
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        await EnsureIdentityTableAsync(context, cancellationToken);
-        var record = await context.Database
-            .SqlQuery<string>($"SELECT identity_record AS \"Value\" FROM fluxindex_vector_identity WHERE store_key = {IdentityStoreKey}")
-            .FirstOrDefaultAsync(cancellationToken);
-        return EmbeddingIdentityRecord.Parse(record);
+        return (await ReadActiveAsync(context, cancellationToken)).Active;
     }
 
     private async Task<SQLiteVecDbContext> OpenContextAsync(CancellationToken cancellationToken)

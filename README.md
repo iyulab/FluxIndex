@@ -37,9 +37,10 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   `fluxindex_vector_identity` table and refuse another model from any later scope or process (the PostgreSQL store creates that table on first use only while `AutoMigrate` is on; with it off the identity is not recorded until the table is provisioned with the rest of the schema: `store_key text primary key, identity_record text not null`). Ask a store which identity
   its vectors were written with — `await vectorStore.GetRecordedIdentityAsync()` (provider, model, dimension, revision;
   null when nothing is recorded) — and compare it with your embedding service's `GetIdentity()` to tell whether the index
-  was built with the configured model. sqlite-vec records the identity of its latest write (a switched model is not
-  refused there, so the record says which table is current); Qdrant answers for a `Fixed` collection.
-- **Switching to another embedding model (opt-in; plain SQLite and PostgreSQL stores)** — `await context.Indexer.SwitchEmbeddingAsync(nextEmbeddingService, new EmbeddingSwitchOptions { BatchSize = 64 })`
+  was built with the configured model. sqlite-vec records the identity of its latest write until a database is switched
+  with `SwitchEmbeddingAsync` (binding another model before that is not refused, so the record says which table is
+  current), and the active space after; Qdrant answers for a `Fixed` collection.
+- **Switching to another embedding model (opt-in; plain SQLite, sqlite-vec and PostgreSQL stores)** — `await context.Indexer.SwitchEmbeddingAsync(nextEmbeddingService, new EmbeddingSwitchOptions { BatchSize = 64 })`
   embeds the stored chunks with the next model into a new embedding space beside the active one (the existing `vectors`
   table stays the space of the model it was written with — no migration; a new space is a table of its own, on PostgreSQL
   with its own `vector(N)` column and the same indexes, created when `AutoMigrate` is on), resumes where an interrupted call stopped, and
@@ -47,7 +48,9 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   Until you call it, another model is refused as before; afterwards a process still on the previous model gets
   `EmbeddingModelMismatchException` — including the context that ran the switch, so rebuild it with the next embedding
   service. The previous space is kept until `Indexer.DropEmbeddingSpaceAsync(identity)` removes it.
-  Other stores report `IVectorStore.SupportsEmbeddingSpaces == false` and the call throws `NotSupportedException`.
+  On sqlite-vec each space is its own `chunk_embeddings_<fingerprint>` vec0 table; refusing the previous model starts with
+  the first switch (before it, binding another model still writes into that model's own table), and a next model that
+  differs from the active one only in dimension is refused (both would be the same table). Other stores report `IVectorStore.SupportsEmbeddingSpaces == false` and the call throws `NotSupportedException`.
 - **Re-embedding into a new vector-space revision** — when the embedding library starts computing different vectors for the
   same model id (it reports a new `EmbeddingIdentity.VectorSpaceRevision`), each vector already carries the revision it was
   computed in (`DocumentChunk.VectorSpaceRevision`, set by the indexer). `await context.Indexer.CountVectorsOutsideCurrentSpaceAsync()`

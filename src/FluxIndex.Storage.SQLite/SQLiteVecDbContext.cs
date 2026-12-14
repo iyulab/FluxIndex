@@ -577,8 +577,30 @@ public partial class SQLiteVecDbContext : DbContext
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // Not swallowed: callers delete inside their write transaction, and a vector left in any vec0 table would be
+            // searched (or, in another embedding space, made active) for a chunk that no longer has that text.
             LogVecDeleteError(_logger, ex, chunkId);
-            // 벡터 삭제 실패는 치명적이지 않으므로 로그만 남김
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Deletes a chunk's embedding from every fingerprint vec0 table except <paramref name="keepTable"/> — the vectors of other
+    /// embedding spaces, when the chunk's text changed and the kept table's vector is replaced separately (or kept). Runs inside
+    /// the caller's transaction; a failure propagates, because a vector left in another space would describe the old text.
+    /// </summary>
+    internal async Task DeleteVectorFromVecTablesExceptAsync(string chunkId, string keepTable, CancellationToken cancellationToken = default)
+    {
+        if (!_options.UseSQLiteVec)
+            return;
+
+        foreach (var tableName in await EnumerateVecTableNamesAsync(cancellationToken))
+        {
+            if (string.Equals(tableName, keepTable, StringComparison.Ordinal))
+                continue;
+            // tableName passed IsValidFingerprintVecTableName inside the enumerator; safe to interpolate.
+            var deleteSql = $"DELETE FROM {tableName} WHERE chunk_id = {{0}}";
+            await Database.ExecuteSqlRawAsync(deleteSql, new object[] { chunkId }, cancellationToken);
         }
     }
 

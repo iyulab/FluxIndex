@@ -1088,10 +1088,11 @@ public partial class Indexer
     /// Cancellation leaves the active space as it was; the chunks already embedded stay in the new space for the next call.
     /// </para>
     /// <para>
-    /// Stores that keep embedding spaces: the plain SQLite store and the PostgreSQL store (which creates each new space's
-    /// table, with its own <c>vector(N)</c> column and the same indexes, when <c>AutoMigrate</c> is on). The in-memory,
-    /// sqlite-vec, Qdrant and quantized stores report <see cref="IVectorStore.SupportsEmbeddingSpaces"/> false and this
-    /// throws <see cref="NotSupportedException"/>.
+    /// Stores that keep embedding spaces: the plain SQLite store, the PostgreSQL store (which creates each new space's
+    /// table, with its own <c>vector(N)</c> column and the same indexes, when <c>AutoMigrate</c> is on) and the sqlite-vec
+    /// store (a vec0 table per space; refusal of the previous model starts with the first switch, before which binding
+    /// another model still writes into that model's own table). The in-memory, Qdrant and quantized stores report
+    /// <see cref="IVectorStore.SupportsEmbeddingSpaces"/> false and this throws <see cref="NotSupportedException"/>.
     /// </para>
     /// </remarks>
     /// <param name="nextEmbedding">The embedding service of the model to switch to.</param>
