@@ -1091,8 +1091,11 @@ public partial class Indexer
     /// Stores that keep embedding spaces: the plain SQLite store, the PostgreSQL store (which creates each new space's
     /// table, with its own <c>vector(N)</c> column and the same indexes, when <c>AutoMigrate</c> is on) and the sqlite-vec
     /// store (a vec0 table per space; refusal of the previous model starts with the first switch, before which binding
-    /// another model still writes into that model's own table). The in-memory, Qdrant and quantized stores report
-    /// <see cref="IVectorStore.SupportsEmbeddingSpaces"/> false and this throws <see cref="NotSupportedException"/>.
+    /// another model still writes into that model's own table) and the Qdrant store with <c>ModelFingerprint</c> naming (a
+    /// collection per space, the active one named by an alias; same rule before the first switch). Qdrant has no join, so
+    /// each pass there reads both collections: use a large <see cref="EmbeddingSwitchOptions.BatchSize"/>. The in-memory,
+    /// quantized and <c>Fixed</c>-named Qdrant stores report <see cref="IVectorStore.SupportsEmbeddingSpaces"/> false and
+    /// this throws <see cref="NotSupportedException"/>.
     /// </para>
     /// </remarks>
     /// <param name="nextEmbedding">The embedding service of the model to switch to.</param>

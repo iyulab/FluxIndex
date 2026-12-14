@@ -173,13 +173,17 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
 
     /// <inheritdoc />
     /// <remarks>
-    /// The record in the collection's metadata: written with <see cref="CollectionNamingStrategy.Fixed"/> when an identity
-    /// is bound (a collection named by <see cref="CollectionNamingStrategy.ModelFingerprint"/> carries the identity in its
-    /// name and has none). Null when the collection does not exist, has no record, or — with
-    /// <see cref="CollectionNamingStrategy.ModelFingerprint"/> — no identity is bound to name it.
+    /// The record in the collection's metadata, written when an identity is bound (with either naming strategy). Once a switch
+    /// has pointed the active alias at an embedding space, the identity of that space. Null when the collection does not
+    /// exist, has no record, or — with <see cref="CollectionNamingStrategy.ModelFingerprint"/>, before any switch — no
+    /// identity is bound to name it.
     /// </remarks>
     public async Task<EmbeddingIdentity?> GetRecordedIdentityAsync(CancellationToken cancellationToken = default)
     {
+        // Once a switch has pointed the active alias at a space, that space is the store's identity.
+        if (SupportsEmbeddingSpaces && await ReadActiveCollectionAsync(cancellationToken) is { } activeCollection)
+            return await ReadCollectionIdentityAsync(activeCollection, cancellationToken);
+
         var collectionName = _resolvedCollectionName ?? _options.NamingStrategy switch
         {
             CollectionNamingStrategy.ModelFingerprint when _boundIdentity is not null
@@ -222,8 +226,6 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
     {
         if (_boundIdentity is not { } current)
             return;
-        if (_options.NamingStrategy == CollectionNamingStrategy.ModelFingerprint)
-            return;
 
         var info = await _client.GetCollectionInfoAsync(collectionName, ct);
         if (info.Config?.Metadata is { } metadata
@@ -240,7 +242,8 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
             collectionName,
             metadata: new Dictionary<string, Value> { [IdentityMetadataKey] = RecordedIdentity.Format(current) },
             cancellationToken: ct);
-        if (hasPoints)
+        // A fingerprint-named collection carries its identity in its name; adopting a record there is not news.
+        if (hasPoints && _options.NamingStrategy == CollectionNamingStrategy.Fixed)
             LogIdentityAdopted(_logger, collectionName, current.Provider, current.Model, current.Dimension);
     }
 
@@ -320,7 +323,11 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
     /// <summary>
     /// Creates a new collection with the specified dimension.
     /// </summary>
-    private async Task CreateCollectionWithDimensionAsync(int dimension, CancellationToken ct)
+    private Task CreateCollectionWithDimensionAsync(int dimension, CancellationToken ct) =>
+        CreateCollectionAsync(_resolvedCollectionName!, dimension, ct);
+
+    /// <summary>Creates <paramref name="collectionName"/> with the store's distance, HNSW and payload indexes.</summary>
+    private async Task CreateCollectionAsync(string collectionName, int dimension, CancellationToken ct)
     {
         var distance = _options.DistanceMetric switch
         {
@@ -331,7 +338,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
         };
 
         await _client.CreateCollectionAsync(
-            collectionName: _resolvedCollectionName!,
+            collectionName: collectionName,
             vectorsConfig: new VectorParams
             {
                 Size = (ulong)dimension,
@@ -347,18 +354,18 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
 
         // Create payload indexes for filtering
         await _client.CreatePayloadIndexAsync(
-            collectionName: _resolvedCollectionName!,
+            collectionName: collectionName,
             fieldName: "document_id",
             schemaType: PayloadSchemaType.Keyword,
             cancellationToken: ct);
 
         await _client.CreatePayloadIndexAsync(
-            collectionName: _resolvedCollectionName!,
+            collectionName: collectionName,
             fieldName: "chunk_index",
             schemaType: PayloadSchemaType.Integer,
             cancellationToken: ct);
 
-        LogCollectionCreated(_logger, _resolvedCollectionName!, dimension);
+        LogCollectionCreated(_logger, collectionName, dimension);
     }
 
     /// <summary>
@@ -418,6 +425,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
 
         // Dynamic dimension detection: use actual embedding dimension
         await EnsureCollectionForDimensionAsync(chunk.Embedding.Length, cancellationToken);
+        await ThrowIfSwitchedAwayAsync(cancellationToken);
 
         var point = CreatePointFromChunk(chunk);
 
@@ -469,6 +477,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
         }
 
         await EnsureCollectionForDimensionAsync(dimension, cancellationToken);
+        await ThrowIfSwitchedAwayAsync(cancellationToken);
 
         var points = validChunks.Select(CreatePointFromChunk).ToList();
 
@@ -742,6 +751,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
 
         // Ensure collection exists for this dimension (creates if needed, switches if dimension changed)
         await EnsureCollectionForDimensionAsync(queryEmbedding.Length, cancellationToken);
+        await ThrowIfSwitchedAwayAsync(cancellationToken);
 
         // If collection doesn't exist and auto-creation is disabled, return empty results
         if (_resolvedCollectionName == null)
@@ -910,6 +920,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
 
         // Use actual embedding dimension for collection resolution
         await EnsureCollectionForDimensionAsync(chunk.Embedding.Length, cancellationToken);
+        await ThrowIfSwitchedAwayAsync(cancellationToken);
 
         var point = CreatePointFromChunk(chunk);
 
@@ -924,6 +935,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
     public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
         await EnsureCollectionAsync(cancellationToken);
+        await ThrowIfSwitchedAwayAsync(cancellationToken);
 
         var guid = ToPointId(id);
 
@@ -939,6 +951,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
     public async Task<bool> DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default)
     {
         await EnsureCollectionAsync(cancellationToken);
+        await ThrowIfSwitchedAwayAsync(cancellationToken);
 
         var filter = new Filter
         {
@@ -976,6 +989,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
                 nameof(filters));
 
         await EnsureCollectionAsync(cancellationToken);
+        await ThrowIfSwitchedAwayAsync(cancellationToken);
 
         var qdrantFilter = BuildQdrantFilter(filters);
         if (qdrantFilter is null)
@@ -1017,6 +1031,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
     {
         DocumentReassignment.ValidateArguments(oldDocumentId, newDocumentId, chunkIdMap);
         await EnsureCollectionAsync(cancellationToken);
+        await ThrowIfSwitchedAwayAsync(cancellationToken);
         if (_resolvedCollectionName is null)
             return 0;
 
@@ -1157,6 +1172,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(vectorSpaceRevision);
         await EnsureCollectionAsync(cancellationToken);
+        await ThrowIfSwitchedAwayAsync(cancellationToken);
         var unrecorded = new Filter
         {
             Must = { new Condition { IsEmpty = new IsEmptyCondition { Key = VectorSpaceRevisionPayloadKey } } }
@@ -1240,6 +1256,19 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
             };
 
             var collections = await _client.ListCollectionsAsync(cancellationToken);
+            if (SupportsEmbeddingSpaces && await ReadActiveCollectionAsync(cancellationToken) is not null)
+            {
+                // A switched deployment: every space goes, and the alias, so the next write starts a fresh index.
+                await _client.UpdateAliasesAsync(
+                    [new AliasOperations { DeleteAlias = new DeleteAlias { AliasName = ActiveAliasName } }],
+                    cancellationToken: cancellationToken);
+                foreach (var space in collections.Where(c => c != collectionToClear && IsSpaceCollection(c)))
+                {
+#pragma warning disable CA2016 // Qdrant SDK does not accept CancellationToken for DeleteCollectionAsync
+                    await _client.DeleteCollectionAsync(space);
+#pragma warning restore CA2016
+                }
+            }
             if (!collections.Any(c => c == collectionToClear))
             {
                 LogClearNoCollection(_logger, collectionToClear);
@@ -1270,6 +1299,15 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
     #endregion
 
     #region Helper Methods
+
+    /// <summary>Whether <paramref name="collection"/> is a space of this base name: <c>{base}_</c> and an 8-hex fingerprint.</summary>
+    private bool IsSpaceCollection(string collection)
+    {
+        var prefix = _options.BaseCollectionName + "_";
+        if (!collection.StartsWith(prefix, StringComparison.Ordinal) || collection.Length != prefix.Length + 8)
+            return false;
+        return collection.AsSpan(prefix.Length).ToString().All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
+    }
 
     private static string GetPayloadString(MapField<string, Value> payload, string key)
     {
