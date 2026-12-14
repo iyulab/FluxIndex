@@ -139,17 +139,63 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
     }
 
     /// <summary>
-    /// A context mapped to the active space's table. With <paramref name="checkBinding"/> (writes and searches), an instance
+    /// A context mapped to the active space's table, for reads (writes use <see cref="BeginActiveWriteAsync"/>). With
+    /// <paramref name="checkBinding"/> (searches), an instance
     /// bound to an identity other than the active one is refused: the active space may have been switched by another
     /// instance or process after this one last compared its binding with the record.
     /// </summary>
     private async Task<SQLiteDbContext> OpenActiveAsync(CancellationToken cancellationToken, bool checkBinding = false)
     {
         var state = await ReadSpacesAsync(cancellationToken);
+        ThrowIfBindingDiffers(state, checkBinding);
+        return await OpenTableAsync(state.ActiveTable, cancellationToken);
+    }
+
+    /// <summary>Runs between reading the active space and taking the write lock; lets a test move the pointer in that gap.</summary>
+    internal Func<CancellationToken, Task>? BeforeWriteLock { get; set; }
+
+    /// <summary>
+    /// A context mapped to the active space's table, inside a SQLite write transaction (<c>BEGIN IMMEDIATE</c>) in which the
+    /// active pointer was read again. SQLite serializes writers, so a write either commits before a switch moves the pointer
+    /// (and the switch's completeness check sees it) or reads the moved pointer here: a write bound to the previous model is
+    /// then refused, and a delete applies to the new active space. The caller commits the transaction and disposes both.
+    /// </summary>
+    private async Task<(SQLiteDbContext Context, IDbContextTransaction Transaction)> BeginActiveWriteAsync(CancellationToken cancellationToken, bool checkBinding = false)
+    {
+        while (true)
+        {
+            var seen = await ReadSpacesAsync(cancellationToken);
+            ThrowIfBindingDiffers(seen, checkBinding);
+            if (BeforeWriteLock is { } hook)
+                await hook(cancellationToken);
+
+            var context = await OpenTableAsync(seen.ActiveTable, cancellationToken);
+            try
+            {
+                var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+                var state = await ReadSpacesAsync(context.Database.GetDbConnection(), transaction.GetDbTransaction(), cancellationToken);
+                if (state.ActiveTable == seen.ActiveTable)
+                {
+                    ThrowIfBindingDiffers(state, checkBinding);
+                    return (context, transaction);
+                }
+
+                // The pointer moved between the first read and the lock: map the context to the new active table.
+                await transaction.DisposeAsync();
+                await context.DisposeAsync();
+            }
+            catch
+            {
+                await context.DisposeAsync();
+                throw;
+            }
+        }
+    }
+
+    private void ThrowIfBindingDiffers(SpaceState state, bool checkBinding)
+    {
         if (checkBinding && BoundIdentity is { } bound && state.ActiveIdentity is { } active && active != bound)
             throw new EmbeddingModelMismatchException(active, bound);
-
-        return await OpenTableAsync(state.ActiveTable, cancellationToken);
     }
 
     private async Task<SQLiteDbContext> OpenTableAsync(string table, CancellationToken cancellationToken)
@@ -391,7 +437,9 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
 
     protected override async Task<string> StoreCoreAsync(DocumentChunk chunk, CancellationToken cancellationToken)
     {
-        await using var context = await OpenActiveAsync(cancellationToken, checkBinding: true);
+        var (context, transaction) = await BeginActiveWriteAsync(cancellationToken, checkBinding: true);
+        await using var ownedContext = context;
+        await using var ownedTransaction = transaction; // disposed first; rolls back unless committed
 
         // Honour the caller's chunk id (see SQLiteVecVectorStore.StoreCoreAsync); re-storing an id
         // updates the row instead of adding a second one.
@@ -402,6 +450,7 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
         Upsert(context, existing, chunk);
 
         await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return id;
     }
 
@@ -465,7 +514,9 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
 
     protected override async Task<bool> DeleteCoreAsync(string id, CancellationToken cancellationToken)
     {
-        await using var context = await OpenActiveAsync(cancellationToken);
+        var (context, transaction) = await BeginActiveWriteAsync(cancellationToken);
+        await using var ownedContext = context;
+        await using var ownedTransaction = transaction; // disposed first; rolls back unless committed
 
         // AsTracking: NoTracking context, and Remove() on a detached instance throws when the
         // same row is already tracked (a Store in the same scope leaves it so).
@@ -477,12 +528,15 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
 
         context.Vectors.Remove(entity);
         await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return true;
     }
 
     protected override async Task<bool> UpdateCoreAsync(DocumentChunk chunk, CancellationToken cancellationToken)
     {
-        await using var context = await OpenActiveAsync(cancellationToken, checkBinding: true);
+        var (context, transaction) = await BeginActiveWriteAsync(cancellationToken, checkBinding: true);
+        await using var ownedContext = context;
+        await using var ownedTransaction = transaction; // disposed first; rolls back unless committed
 
         // AsTracking regardless of how this context happens to be registered — the sibling
         // stores are NoTracking for read performance, and under that registration an untracked
@@ -501,6 +555,7 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
 
         var hadChanges = context.ChangeTracker.HasChanges();
         var written = await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return !hadChanges || written > 0;
     }
 
@@ -522,7 +577,9 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
         string documentId,
         CancellationToken cancellationToken)
     {
-        await using var context = await OpenActiveAsync(cancellationToken);
+        var (context, transaction) = await BeginActiveWriteAsync(cancellationToken);
+        await using var ownedContext = context;
+        await using var ownedTransaction = transaction; // disposed first; rolls back unless committed
 
         var entities = await context.Vectors
             .AsTracking()
@@ -533,6 +590,7 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
 
         context.Vectors.RemoveRange(entities);
         await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return true;
     }
 
@@ -557,10 +615,14 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
     /// <inheritdoc />
     protected override async Task<int?> AdoptUnrecordedVectorsCoreAsync(string vectorSpaceRevision, CancellationToken cancellationToken)
     {
-        await using var context = await OpenActiveAsync(cancellationToken);
-        return await context.Vectors
+        var (context, transaction) = await BeginActiveWriteAsync(cancellationToken);
+        await using var ownedContext = context;
+        await using var ownedTransaction = transaction; // disposed first; rolls back unless committed
+        var adopted = await context.Vectors
             .Where(v => v.Embedding != null && v.VectorSpaceRevision == null)
             .ExecuteUpdateAsync(s => s.SetProperty(v => v.VectorSpaceRevision, vectorSpaceRevision), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return adopted;
     }
 
     /// <summary>Rows that hold a vector not computed in <paramref name="vectorSpaceRevision"/> (or whose revision was never recorded).</summary>
@@ -607,7 +669,9 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
                 "Filter must contain at least one key/value; use ClearAsync to remove all vectors.",
                 nameof(filters));
 
-        await using var context = await OpenActiveAsync(cancellationToken);
+        var (context, transaction) = await BeginActiveWriteAsync(cancellationToken);
+        await using var ownedContext = context;
+        await using var ownedTransaction = transaction; // disposed first; rolls back unless committed
 
         var entities = await context.Vectors.AsTracking().ToListAsync(cancellationToken);
         var deleteMatcher = MetadataFilterMatcher.Compile(filters);
@@ -620,6 +684,7 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
 
         context.Vectors.RemoveRange(matched);
         await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return matched.Count;
     }
 
@@ -637,7 +702,9 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
         CancellationToken cancellationToken = default)
     {
         DocumentReassignment.ValidateArguments(oldDocumentId, newDocumentId, chunkIdMap);
-        await using var context = await OpenActiveAsync(cancellationToken);
+        var (context, transaction) = await BeginActiveWriteAsync(cancellationToken);
+        await using var ownedContext = context;
+        await using var ownedTransaction = transaction; // disposed first; rolls back unless committed
 
         var rows = await context.Vectors
             .AsTracking()
@@ -679,6 +746,7 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
 
         context.Vectors.RemoveRange(rows);
         await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return rows.Count;
     }
 

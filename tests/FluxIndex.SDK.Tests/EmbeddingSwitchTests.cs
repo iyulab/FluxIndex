@@ -240,7 +240,8 @@ public sealed class EmbeddingSwitchTests : IAsyncDisposable
         var chunk = (await stale.GetByDocumentIdAsync("d01", Ct)).First();
         (await stale.SearchAsync(a.Embed(chunk.Content), topK: 1, cancellationToken: Ct)).Should().NotBeEmpty("it has checked its binding once");
 
-        await contextA.Indexer.SwitchEmbeddingAsync(new FakeEmbedder("model-b", 4), cancellationToken: Ct);
+        (await contextA.Indexer.SwitchEmbeddingAsync(new FakeEmbedder("model-b", 4), cancellationToken: Ct))
+            .Outcome.Should().Be(EmbeddingSwitchOutcome.Switched);
 
         (await stale.Awaiting(s => s.SearchAsync(a.Embed(chunk.Content), topK: 1, cancellationToken: Ct))
                 .Should().ThrowAsync<EmbeddingModelMismatchException>())
@@ -249,6 +250,9 @@ public sealed class EmbeddingSwitchTests : IAsyncDisposable
         await stale.Awaiting(s => s.StoreAsync(chunk, Ct)).Should().ThrowAsync<EmbeddingModelMismatchException>();
         await contextA.Indexer.Awaiting(i => i.IndexDocumentAsync("more text", "x", cancellationToken: Ct))
             .Should().ThrowAsync<EmbeddingModelMismatchException>("the switching indexer is still configured with model A");
+        var switchingStore = contextA.ServiceProvider.GetRequiredService<IVectorStore>();
+        await switchingStore.Awaiting(s => s.SearchAsync(a.Embed(chunk.Content), topK: 1, cancellationToken: Ct))
+            .Should().ThrowAsync<EmbeddingModelMismatchException>("the context that ran the switch searches with model A too");
     }
 
     [Fact(Timeout = 60_000)]

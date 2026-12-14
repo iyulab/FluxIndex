@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Domain.Entities;
+using FluxIndex.Core.Domain.Exceptions;
 using FluxIndex.Core.Domain.ValueObjects;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -85,6 +86,54 @@ public sealed class EmbeddingSpaceStoreTests : IDisposable
         (await storeB.CountAsync(Ct)).Should().Be(2, "c1 was deleted from the active space during the build");
         (await storeB.GetAsync("c1", Ct)).Should().BeNull();
         (await storeB.SearchAsync([0f, 1f, 0f], 1, cancellationToken: Ct)).Single().Id.Should().Be("c2");
+    }
+
+    [Fact]
+    public async Task AWriteThatReadThePointerBeforeASwitch_IsNotLostInTheOldSpace()
+    {
+        var storeA = Store(A);
+        await storeA.StoreBatchAsync([Chunk("c1", "one", [1f, 0f]), Chunk("c2", "two", [0f, 1f])], Ct);
+        var switcher = Store(A);
+        var stale = (SQLiteVectorStore)Store(A);
+        (await stale.SearchAsync([1f, 0f], 1, cancellationToken: Ct)).Should().NotBeEmpty("it has checked its binding once");
+
+        // The switch completes after the writer has read the pointer and before it takes the write lock.
+        var flips = 0;
+        stale.BeforeWriteLock = async ct =>
+        {
+            if (flips++ > 0)
+                return;
+            await switcher.StoreInSpaceAsync(B, [Chunk("c1", "one", [1f, 0f, 0f]), Chunk("c2", "two", [0f, 1f, 0f])], ct);
+            (await switcher.TryActivateSpaceAsync(B, ct)).Should().BeTrue();
+        };
+
+        await stale.Awaiting(s => s.StoreAsync(Chunk("c3", "three", [1f, 1f]), Ct)).Should().ThrowAsync<EmbeddingModelMismatchException>();
+        (await Store(B).GetAsync("c3", Ct)).Should().BeNull();
+        RowsInVectors().Should().Be(2, "the refused write did not land in the previous space either");
+
+        // A delete in the same gap applies to the space that is active when it commits.
+        var C = new EmbeddingIdentity { Provider = "test", Model = "model-c", Dimension = 2 };
+        var deleter = (SQLiteVectorStore)Store(B);
+        var switchedToC = false;
+        deleter.BeforeWriteLock = async ct =>
+        {
+            if (switchedToC)
+                return;
+            switchedToC = true;
+            await switcher.StoreInSpaceAsync(C, [Chunk("c1", "one", [1f, 0f]), Chunk("c2", "two", [0f, 1f])], ct);
+            (await switcher.TryActivateSpaceAsync(C, ct)).Should().BeTrue();
+        };
+        (await deleter.DeleteAsync("c1", Ct)).Should().BeTrue();
+        (await Store(C).GetAsync("c1", Ct)).Should().BeNull("the delete reached the space that became active before it committed");
+    }
+
+    private long RowsInVectors()
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_db};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM \"vectors\"";
+        return (long)command.ExecuteScalar()!;
     }
 
     [Fact]

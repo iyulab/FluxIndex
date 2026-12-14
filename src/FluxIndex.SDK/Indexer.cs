@@ -1077,9 +1077,11 @@ public partial class Indexer
     /// </summary>
     /// <remarks>
     /// <para>
-    /// This indexer — and every store instance or process still configured with the previous model, including the one
-    /// this indexer uses — gets <see cref="FluxIndex.Core.Domain.Exceptions.EmbeddingModelMismatchException"/> on its next
-    /// write or search after the switch. Build a new context with <paramref name="nextEmbedding"/> to use the new space.
+    /// After this returns <see cref="EmbeddingSwitchOutcome.Switched"/>, this indexer and its context are still bound to the
+    /// previous model: their next write or search throws
+    /// <see cref="FluxIndex.Core.Domain.Exceptions.EmbeddingModelMismatchException"/>, as does every other store instance or
+    /// process still configured with the previous model. Rebuild the context with <paramref name="nextEmbedding"/> to use the
+    /// new space.
     /// The keyword index is not touched: it does not depend on the embedding model.
     /// </para>
     /// <para>
