@@ -116,6 +116,55 @@ public sealed class SQLiteVecEmbeddingSpaceTests : IDisposable
     }
 
     [Fact]
+    public async Task AWriteRacingTheFirstSwitch_IsRefused_AndLandsInNoSpace()
+    {
+        CITestHelper.SkipIfSqliteVecNotAvailable();
+        await SeedAsync(3);
+        var switcher = Store(identity: null);
+        var stale = Store(A);
+        (await stale.SearchAsync(Vector(A, "text number 0 about printers"), 1, cancellationToken: Ct)).Should().NotBeEmpty();
+
+        // The first switch completes after the writer opened its connection and before it begins its write transaction —
+        // the database is not switch-managed yet when the write starts, and is when it would commit.
+        var switched = false;
+        stale.BeforeWriteTransaction = async ct =>
+        {
+            if (switched)
+                return;
+            switched = true;
+            await BuildAndActivateAsync(switcher, B);
+        };
+
+        await stale.Awaiting(s => s.StoreAsync(Chunk("c99", "a racing write"), Ct)).Should().ThrowAsync<EmbeddingModelMismatchException>();
+        switched.Should().BeTrue();
+        (await Store(B).GetAsync("c99", Ct)).Should().BeNull("the refused write is not in the active space");
+        ChunkRows().Should().Be(3, "the refused write did not land in the previous space either");
+
+        // A delete through the stale store in the same gap is refused too, and removes nothing.
+        var C = new EmbeddingIdentity { Provider = "test", Model = "model-c", Dimension = 5 };
+        var staleB = Store(B);
+        var switchedToC = false;
+        staleB.BeforeWriteTransaction = async ct =>
+        {
+            if (switchedToC)
+                return;
+            switchedToC = true;
+            await BuildAndActivateAsync(switcher, C);
+        };
+        await staleB.Awaiting(s => s.DeleteAsync("c00", Ct)).Should().ThrowAsync<EmbeddingModelMismatchException>();
+        (await Store(C).GetAsync("c00", Ct)).Should().NotBeNull();
+    }
+
+    private long ChunkRows()
+    {
+        using var connection = new SqliteConnection($"Data Source={_db};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM \"vector_chunks\"";
+        return (long)command.ExecuteScalar()!;
+    }
+
+    [Fact]
     public async Task ASpaceIsActivatedOnlyWhenItHoldsEveryChunk_ThenTheOldModelIsRefusedAndTheNewOneSearches()
     {
         CITestHelper.SkipIfSqliteVecNotAvailable();

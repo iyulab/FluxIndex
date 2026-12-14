@@ -70,6 +70,10 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
     // SQLite는 동시 쓰기를 지원하지 않으므로 쓰기 작업을 직렬화
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
+    /// <summary>Runs after a write has opened its connection and before it begins its write transaction; lets a test switch
+    /// the active space in that gap.</summary>
+    internal Func<CancellationToken, Task>? BeforeWriteTransaction { get; set; }
+
     /// <inheritdoc />
     public EmbeddingIdentity? BoundIdentity => _boundIdentity;
 
@@ -157,6 +161,8 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
                 var id = chunk.EnsureId();
 
                 await using var context = await OpenContextAsync(cancellationToken);
+                if (BeforeWriteTransaction is { } beforeTransaction)
+                    await beforeTransaction(cancellationToken);
 
                 using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
@@ -1423,6 +1429,8 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             try
             {
                 await using var context = await OpenContextAsync(cancellationToken);
+                if (BeforeWriteTransaction is { } beforeTransaction)
+                    await beforeTransaction(cancellationToken);
                 using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
                 await ThrowIfSwitchedAwayAsync(context, cancellationToken);
 
