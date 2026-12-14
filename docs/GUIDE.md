@@ -461,6 +461,12 @@ builder.WithChunking(
 builder.WithCacheDuration(TimeSpan.FromHours(1));
 ```
 
+The default floor 0.2 is deliberately low: it removes almost nothing. Cosine scores live on a different scale for each
+embedding model and even for each corpus: one 1024-dimension model puts relevant hits around 0.45–0.75, while a small
+384-dimension model puts every hit, relevant or not, between 0.79 and 0.91. A floor of 0.5 drops many relevant hits with the
+first model on short queries and removes nothing with the second. If you raise the floor, pick it from your own labelled queries
+for the model you index with, and pick it again when you change the model.
+
 ---
 
 ## Indexing
