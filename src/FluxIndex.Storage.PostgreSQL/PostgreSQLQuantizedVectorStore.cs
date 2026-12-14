@@ -13,6 +13,8 @@ namespace FluxIndex.Storage.PostgreSQL;
 /// <summary>
 /// PostgreSQL vector store with native quantized embedding storage support.
 /// Uses pgvector for original embeddings and a separate table for quantized data.
+/// It keeps no embedding spaces: switching the embedding model (<c>Indexer.SwitchEmbeddingAsync</c>) throws
+/// <see cref="NotSupportedException"/>; use <see cref="PostgreSQLVectorStore"/> for that.
 /// </summary>
 public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
 {

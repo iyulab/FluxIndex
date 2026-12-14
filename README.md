@@ -39,9 +39,10 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   null when nothing is recorded) — and compare it with your embedding service's `GetIdentity()` to tell whether the index
   was built with the configured model. sqlite-vec records the identity of its latest write (a switched model is not
   refused there, so the record says which table is current); Qdrant answers for a `Fixed` collection.
-- **Switching to another embedding model (opt-in, plain SQLite store)** — `await context.Indexer.SwitchEmbeddingAsync(nextEmbeddingService, new EmbeddingSwitchOptions { BatchSize = 64 })`
+- **Switching to another embedding model (opt-in; plain SQLite and PostgreSQL stores)** — `await context.Indexer.SwitchEmbeddingAsync(nextEmbeddingService, new EmbeddingSwitchOptions { BatchSize = 64 })`
   embeds the stored chunks with the next model into a new embedding space beside the active one (the existing `vectors`
-  table stays the space of the model it was written with — no migration), resumes where an interrupted call stopped, and
+  table stays the space of the model it was written with — no migration; a new space is a table of its own, on PostgreSQL
+  with its own `vector(N)` column and the same indexes, created when `AutoMigrate` is on), resumes where an interrupted call stopped, and
   makes the new space active in one transaction once it holds every chunk (writes and deletes made meanwhile included).
   Until you call it, another model is refused as before; afterwards a process still on the previous model gets
   `EmbeddingModelMismatchException` — including the context that ran the switch, so rebuild it with the next embedding

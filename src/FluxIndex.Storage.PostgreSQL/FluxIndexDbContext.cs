@@ -7,7 +7,7 @@ namespace FluxIndex.Storage.PostgreSQL;
 /// <summary>
 /// PostgreSQL database context for FluxIndex
 /// </summary>
-public class FluxIndexDbContext : DbContext, IEmbeddingDimensionsModel
+public class FluxIndexDbContext : DbContext, IEmbeddingDimensionsModel, IVectorTableModel
 {
     private readonly PostgreSQLOptions _options;
 
@@ -17,12 +17,23 @@ public class FluxIndexDbContext : DbContext, IEmbeddingDimensionsModel
         _options = postgresOptions.Value;
     }
 
+    /// <summary>The table of the original embedding space; a database written before embedding spaces has only this one.</summary>
+    internal const string DefaultVectorTable = "vectors";
+
     public DbSet<VectorEntity> Vectors { get; set; }
 
-    int IEmbeddingDimensionsModel.EmbeddingDimensions => _options.EmbeddingDimensions;
+    /// <summary>The table <see cref="Vectors"/> maps to: the embedding space this context was opened for.</summary>
+    internal string VectorTableName { get; set; } = DefaultVectorTable;
+
+    /// <summary>The size of that table's <c>vector(N)</c> column; <c>EmbeddingDimensions</c> when not set.</summary>
+    internal int? VectorDimensions { get; set; }
+
+    int IEmbeddingDimensionsModel.EmbeddingDimensions => VectorDimensions ?? _options.EmbeddingDimensions;
+
+    string IVectorTableModel.VectorTableName => VectorTableName;
 
     /// <inheritdoc />
-    /// <remarks>The model depends on <c>EmbeddingDimensions</c>, so the model cache is keyed on it too.</remarks>
+    /// <remarks>The model depends on the vector table and its dimension, so the model cache is keyed on both.</remarks>
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         base.OnConfiguring(optionsBuilder);
@@ -39,7 +50,7 @@ public class FluxIndexDbContext : DbContext, IEmbeddingDimensionsModel
         // Configure VectorEntity
         modelBuilder.Entity<VectorEntity>(entity =>
         {
-            entity.ToTable("vectors");
+            entity.ToTable(VectorTableName);
 
             entity.HasKey(e => e.Id);
 
@@ -51,7 +62,7 @@ public class FluxIndexDbContext : DbContext, IEmbeddingDimensionsModel
                 .IsRequired();
 
             entity.Property(e => e.Embedding)
-                .HasColumnType($"vector({_options.EmbeddingDimensions})");
+                .HasColumnType($"vector({VectorDimensions ?? _options.EmbeddingDimensions})");
 
             entity.Property(e => e.Metadata)
                 .HasColumnType("jsonb");

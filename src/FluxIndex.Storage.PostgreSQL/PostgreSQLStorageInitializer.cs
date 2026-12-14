@@ -52,21 +52,41 @@ internal sealed class PostgreSQLStorageInitializer : IStorageInitializer
     /// Table provisioning never alters an existing table, so a store configured for another embedding size (a model
     /// change, a different <c>EmbeddingDimensions</c>) started cleanly and then failed every write and every vector
     /// search with <c>22000: expected N dimensions, not M</c>. The mismatch is a startup error instead, naming both sizes.
+    /// The table measured is the active embedding space's: <c>vectors</c>, or the table a model switch made active.
     /// </summary>
     internal static void EnsureVectorSizeMatches(string connectionString, int configuredDimensions)
     {
         using var connection = new NpgsqlConnection(connectionString);
         connection.Open();
+        var table = ActiveVectorTable(connection);
         using var command = new NpgsqlCommand(
-            "SELECT atttypmod FROM pg_attribute WHERE attrelid = to_regclass('vectors') AND attname = 'Embedding' AND NOT attisdropped",
+            "SELECT atttypmod FROM pg_attribute WHERE attrelid = to_regclass(@table) AND attname = 'Embedding' AND NOT attisdropped",
             connection);
+        command.Parameters.AddWithValue("table", "\"" + table + "\"");
         if (command.ExecuteScalar() is not int stored || stored <= 0)
             return; // no table yet, or an unsized vector column: nothing to compare
 
         if (stored != configuredDimensions)
             throw new InvalidOperationException(
-                $"The PostgreSQL vector store holds {stored}-dimension embeddings (vectors.\"Embedding\" is vector({stored})), " +
-                $"but EmbeddingDimensions is {configuredDimensions}. Configure {stored} to keep this index, or re-index into a new " +
-                "database or table for the new embedding model; the existing vectors cannot be compared with the new ones.");
+                $"The PostgreSQL vector store holds {stored}-dimension embeddings ({table}.\"Embedding\" is vector({stored})), " +
+                $"but EmbeddingDimensions is {configuredDimensions}. Configure {stored} to keep this index; to move it to the new " +
+                "embedding model, start with the model it was built with and call Indexer.SwitchEmbeddingAsync with the new " +
+                "model's embedding service. The existing vectors cannot be compared with the new ones.");
+    }
+
+    /// <summary>The active embedding space's table: the switch pointer in the identity table, else <c>vectors</c>.</summary>
+    private static string ActiveVectorTable(NpgsqlConnection connection)
+    {
+        const string fallback = FluxIndexDbContext.DefaultVectorTable;
+        using (var exists = new NpgsqlCommand("SELECT to_regclass('fluxindex_vector_identity') IS NOT NULL", connection))
+        {
+            if (exists.ExecuteScalar() is not true)
+                return fallback;
+        }
+
+        using var pointer = new NpgsqlCommand(
+            "SELECT identity_record FROM fluxindex_vector_identity WHERE store_key = @key", connection);
+        pointer.Parameters.AddWithValue("key", fallback + ":active");
+        return pointer.ExecuteScalar() is string table && table.StartsWith(fallback + "_", StringComparison.Ordinal) ? table : fallback;
     }
 }
