@@ -200,6 +200,29 @@ public abstract partial class VectorStoreBase : IVectorStore
     protected virtual Task<IReadOnlyList<string>?> GetChunkIdsOutsideSpaceCoreAsync(string vectorSpaceRevision, int limit, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<string>?>(null);
 
+    /// <inheritdoc />
+    /// <remarks>False unless the store overrides it; the space members then throw <see cref="NotSupportedException"/>.</remarks>
+    public virtual bool SupportsEmbeddingSpaces => false;
+
+    /// <inheritdoc />
+    public virtual Task<IReadOnlyList<string>> GetChunkIdsMissingFromSpaceAsync(EmbeddingIdentity space, int limit, CancellationToken cancellationToken = default) =>
+        throw SpacesNotSupported();
+
+    /// <inheritdoc />
+    public virtual Task StoreInSpaceAsync(EmbeddingIdentity space, IReadOnlyList<DocumentChunk> chunks, CancellationToken cancellationToken = default) =>
+        throw SpacesNotSupported();
+
+    /// <inheritdoc />
+    public virtual Task<bool> TryActivateSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default) =>
+        throw SpacesNotSupported();
+
+    /// <inheritdoc />
+    public virtual Task<bool> DropEmbeddingSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default) =>
+        throw SpacesNotSupported();
+
+    private NotSupportedException SpacesNotSupported() =>
+        new($"{GetType().Name} does not keep embedding spaces, so it cannot switch embedding models.");
+
     /// <summary>
     /// Compares the bound identity with the recorded one, once per instance: a different record throws
     /// <see cref="EmbeddingModelMismatchException"/>; no record gets the bound identity recorded — adopted with a warning

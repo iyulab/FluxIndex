@@ -36,6 +36,9 @@ public interface IPersistableStore
 /// <summary>
 /// Memory-based vector store implementation with optional file persistence.
 /// Inherits common functionality from VectorStoreBase.
+/// It keeps no embedding spaces: <see cref="IVectorStore.SupportsEmbeddingSpaces"/> is <see langword="false"/> and switching
+/// the embedding model (<see cref="Indexer.SwitchEmbeddingAsync"/>) throws <see cref="NotSupportedException"/> — re-index into
+/// a new store instead.
 /// </summary>
 public class InMemoryVectorStore : VectorStoreBase, IPersistableStore, IDisposable
 {

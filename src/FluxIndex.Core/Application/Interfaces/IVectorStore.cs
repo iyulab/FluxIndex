@@ -299,6 +299,65 @@ public interface IVectorStore
         Task.FromResult<int?>(null);
 
     /// <summary>
+    /// Whether this store keeps more than one embedding space and can switch its active space — what an embedding model
+    /// switch (<c>Indexer.SwitchEmbeddingAsync</c>) needs. An embedding space is every vector of one embedding identity
+    /// (provider, model, dimension, revision); searches and writes use the active one, whose identity is the one
+    /// <see cref="GetRecordedIdentityAsync"/> reports. When false (the default) the space members below throw
+    /// <see cref="System.NotSupportedException"/>.
+    /// </summary>
+    bool SupportsEmbeddingSpaces => false;
+
+    /// <summary>
+    /// Up to <paramref name="limit"/> ids, in a stable order, of the chunks of the active space that the space of
+    /// <paramref name="space"/> does not hold yet, or holds with different content (a chunk rewritten in the active space
+    /// after it was copied). These are the chunks a switch still has to embed into that space. Creates nothing.
+    /// </summary>
+    /// <param name="space">The identity of the (inactive) space being built.</param>
+    /// <param name="limit">The most ids to return.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="System.NotSupportedException">The store does not keep embedding spaces (<see cref="SupportsEmbeddingSpaces"/>).</exception>
+    /// <exception cref="System.InvalidOperationException"><paramref name="space"/> is the active space.</exception>
+    Task<IReadOnlyList<string>> GetChunkIdsMissingFromSpaceAsync(EmbeddingIdentity space, int limit, CancellationToken cancellationToken = default) =>
+        throw new System.NotSupportedException($"{GetType().Name} does not keep embedding spaces, so it cannot switch embedding models.");
+
+    /// <summary>
+    /// Writes <paramref name="chunks"/>, embedded with the model of <paramref name="space"/>, into that space — creating it on
+    /// first use — without touching the active space. A chunk already in the space is replaced. Searches keep answering
+    /// from the active space until <see cref="TryActivateSpaceAsync"/> makes this one active.
+    /// </summary>
+    /// <param name="space">The identity of the (inactive) space being built.</param>
+    /// <param name="chunks">Chunks of the active space with a vector of <paramref name="space"/>'s dimension.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="System.NotSupportedException">The store does not keep embedding spaces (<see cref="SupportsEmbeddingSpaces"/>).</exception>
+    /// <exception cref="System.InvalidOperationException"><paramref name="space"/> is the active space.</exception>
+    /// <exception cref="System.ArgumentException">A chunk has no vector, or one whose length is not the space's dimension.</exception>
+    Task StoreInSpaceAsync(EmbeddingIdentity space, IReadOnlyList<DocumentChunk> chunks, CancellationToken cancellationToken = default) =>
+        throw new System.NotSupportedException($"{GetType().Name} does not keep embedding spaces, so it cannot switch embedding models.");
+
+    /// <summary>
+    /// Makes the space of <paramref name="space"/> the active one, atomically, if it holds every chunk of the active space
+    /// with the same content: chunks deleted from the active space meanwhile are removed from it, its non-vector fields
+    /// (document id, metadata, ...) are brought up to date, and the recorded identity becomes <paramref name="space"/>.
+    /// Otherwise nothing changes and the answer is false — chunks were written to the active space since the last build
+    /// pass; build again (<see cref="GetChunkIdsMissingFromSpaceAsync"/>) and retry. The previous space is kept until
+    /// <see cref="DropEmbeddingSpaceAsync"/> removes it.
+    /// </summary>
+    /// <returns>True when <paramref name="space"/> is now active.</returns>
+    /// <exception cref="System.NotSupportedException">The store does not keep embedding spaces (<see cref="SupportsEmbeddingSpaces"/>).</exception>
+    Task<bool> TryActivateSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default) =>
+        throw new System.NotSupportedException($"{GetType().Name} does not keep embedding spaces, so it cannot switch embedding models.");
+
+    /// <summary>
+    /// Removes the embedding space of <paramref name="space"/> and its vectors — a space left behind by an embedding switch,
+    /// or one a switch built and never activated. The active space cannot be dropped.
+    /// </summary>
+    /// <returns>True when a space was removed; false when the store holds no space of that identity.</returns>
+    /// <exception cref="System.NotSupportedException">The store does not keep embedding spaces (<see cref="SupportsEmbeddingSpaces"/>).</exception>
+    /// <exception cref="System.InvalidOperationException"><paramref name="space"/> is the active space.</exception>
+    Task<bool> DropEmbeddingSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default) =>
+        throw new System.NotSupportedException($"{GetType().Name} does not keep embedding spaces, so it cannot drop one.");
+
+    /// <summary>
     /// Verifies that the vector store is operational by testing a write+delete cycle.
     /// Returns false if the store is corrupted and attempts self-healing.
     /// </summary>

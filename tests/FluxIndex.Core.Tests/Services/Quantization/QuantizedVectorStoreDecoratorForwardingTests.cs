@@ -86,4 +86,23 @@ public class QuantizedVectorStoreDecoratorForwardingTests
         cache.Contains("gone").Should().BeFalse();
         cache.Contains("kept").Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Activating_another_embedding_space_reaches_the_inner_store_and_drops_quantized_copies_of_the_previous_model()
+    {
+        var next = new EmbeddingIdentity { Provider = "test", Model = "next", Dimension = 3 };
+        _inner.SupportsEmbeddingSpaces.Returns(true);
+        _inner.StoreAsync(Arg.Any<FluxIndex.Core.Domain.Entities.DocumentChunk>(), Arg.Any<CancellationToken>()).Returns("c1");
+        _inner.TryActivateSpaceAsync(next, Arg.Any<CancellationToken>()).Returns(false, true);
+        var decorator = CreateDecorator();
+        await decorator.StoreWithQuantizedAsync(new FluxIndex.Core.Domain.Entities.DocumentChunk(), new QuantizedVector(), TestContext.Current.CancellationToken);
+        var cache = (System.Collections.IDictionary)typeof(QuantizedVectorStoreDecorator)
+            .GetField("_quantizedEmbeddings", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(decorator)!;
+
+        decorator.SupportsEmbeddingSpaces.Should().BeTrue();
+        (await decorator.TryActivateSpaceAsync(next, TestContext.Current.CancellationToken)).Should().BeFalse();
+        cache.Contains("c1").Should().BeTrue("nothing changed while the space was incomplete");
+        (await decorator.TryActivateSpaceAsync(next, TestContext.Current.CancellationToken)).Should().BeTrue();
+        cache.Contains("c1").Should().BeFalse();
+    }
 }

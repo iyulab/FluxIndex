@@ -269,6 +269,25 @@ public partial class QuantizedVectorStoreDecorator : IQuantizedVectorStore
     public Task<bool> VerifyHealthAsync(CancellationToken cancellationToken = default)
         => _innerStore.VerifyHealthAsync(cancellationToken);
 
+    public bool SupportsEmbeddingSpaces => _innerStore.SupportsEmbeddingSpaces;
+
+    public Task<IReadOnlyList<string>> GetChunkIdsMissingFromSpaceAsync(EmbeddingIdentity space, int limit, CancellationToken cancellationToken = default)
+        => _innerStore.GetChunkIdsMissingFromSpaceAsync(space, limit, cancellationToken);
+
+    public Task StoreInSpaceAsync(EmbeddingIdentity space, IReadOnlyList<DocumentChunk> chunks, CancellationToken cancellationToken = default)
+        => _innerStore.StoreInSpaceAsync(space, chunks, cancellationToken);
+
+    public async Task<bool> TryActivateSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default)
+    {
+        var activated = await _innerStore.TryActivateSpaceAsync(space, cancellationToken);
+        if (activated)
+            _quantizedEmbeddings.Clear(); // quantized from the previous model's vectors
+        return activated;
+    }
+
+    public Task<bool> DropEmbeddingSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default)
+        => _innerStore.DropEmbeddingSpaceAsync(space, cancellationToken);
+
     #endregion
 
     #region IQuantizedVectorStore Implementation

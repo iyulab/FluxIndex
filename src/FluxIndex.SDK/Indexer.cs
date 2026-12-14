@@ -1055,6 +1055,161 @@ public partial class Indexer
         }
     }
 
+    private const string EmbeddingSwitchProbeText = "FluxIndex embedding switch probe sentence.";
+
+    /// <summary>
+    /// Moves the vector store to another embedding model without losing what it serves meanwhile. The store keeps one
+    /// embedding space per model (all vectors of one provider, model, dimension and revision) and answers from the active
+    /// one; this builds the space of <paramref name="nextEmbedding"/> beside it and then makes it the active one.
+    /// <list type="number">
+    /// <item><description>One sentence is embedded with <paramref name="nextEmbedding"/> first. If that fails, or the vector's
+    /// length is not the dimension the service reports, the call throws and nothing is created.</description></item>
+    /// <item><description>The chunks of the active space (their stored text and metadata) are embedded with
+    /// <paramref name="nextEmbedding"/> batch by batch and written to the new space. Chunks the new space already holds
+    /// with the same text are skipped, so calling again after an interruption continues where the last call
+    /// stopped.</description></item>
+    /// <item><description>When the new space holds every chunk of the active one, it becomes the active space in one
+    /// transaction. Chunks written to the active space during the build are embedded in another pass first; chunks
+    /// deleted meanwhile are removed from the new space.</description></item>
+    /// </list>
+    /// The previous space is kept; remove it with <see cref="DropEmbeddingSpaceAsync"/>. Until a store's active space is
+    /// switched this way, a store bound to another model refuses it as before.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This indexer — and every store instance or process still configured with the previous model, including the one
+    /// this indexer uses — gets <see cref="FluxIndex.Core.Domain.Exceptions.EmbeddingModelMismatchException"/> on its next
+    /// write or search after the switch. Build a new context with <paramref name="nextEmbedding"/> to use the new space.
+    /// The keyword index is not touched: it does not depend on the embedding model.
+    /// </para>
+    /// <para>
+    /// Cancellation leaves the active space as it was; the chunks already embedded stay in the new space for the next call.
+    /// </para>
+    /// </remarks>
+    /// <param name="nextEmbedding">The embedding service of the model to switch to.</param>
+    /// <param name="options">Batch size and the bound on build passes; defaults when null.</param>
+    /// <param name="cancellationToken">Cancels between and within batches.</param>
+    /// <returns>Whether the space was already current, or how many chunks were embedded and skipped.</returns>
+    /// <exception cref="ArgumentException"><paramref name="nextEmbedding"/> is the keyword-only placeholder (no model).</exception>
+    /// <exception cref="NotSupportedException">The vector store does not keep embedding spaces (<see cref="IVectorStore.SupportsEmbeddingSpaces"/>).</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The store has recorded no embedding identity (nothing to switch from), the probe vector's length does not match
+    /// the dimension <paramref name="nextEmbedding"/> reports, or a batch came back without a vector for every chunk.
+    /// </exception>
+    /// <exception cref="FluxIndex.Core.Domain.Exceptions.EmbeddingSwitchIncompleteException">
+    /// Writes kept arriving in the active space for <see cref="EmbeddingSwitchOptions.MaxPasses"/> passes; call again to continue.
+    /// </exception>
+    public async Task<EmbeddingSwitchResult> SwitchEmbeddingAsync(
+        IEmbeddingService nextEmbedding,
+        EmbeddingSwitchOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(nextEmbedding);
+        options ??= new EmbeddingSwitchOptions();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.BatchSize, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxPasses, nameof(options));
+        if (NoEmbeddingService.IsKeywordOnly(nextEmbedding))
+            throw new ArgumentException("The next embedding service must compute vectors; the keyword-only placeholder has no model to switch to.", nameof(nextEmbedding));
+
+        // The raw store, not VectorStore: binding it to this indexer's model is not what a switch is about.
+        var store = _vectorStore;
+        if (!store.SupportsEmbeddingSpaces)
+            throw new NotSupportedException(
+                $"{store.GetType().Name} does not keep embedding spaces, so its embedding model cannot be switched in place. Re-index into a new store instead.");
+
+        var active = await store.GetRecordedIdentityAsync(cancellationToken)
+            ?? throw new InvalidOperationException(
+                "The vector store has recorded no embedding identity, so there is no embedding space to switch from. Index with the next model directly.");
+        if (nextEmbedding.GetIdentity() == active)
+            return new EmbeddingSwitchResult { Outcome = EmbeddingSwitchOutcome.AlreadyCurrent };
+
+        // The probe comes before anything is created; a lazily loaded model reports its dimension once it has embedded.
+        var probe = await nextEmbedding.GenerateEmbeddingAsync(EmbeddingSwitchProbeText, cancellationToken);
+        var next = nextEmbedding.GetIdentity();
+        if (probe is not { Length: > 0 } || probe.Length != next.Dimension)
+            throw new InvalidOperationException(
+                $"The next embedding model {next} returned a {probe?.Length ?? 0}-dimensional probe vector but reports dimension {next.Dimension}; nothing was switched.");
+        if (next == active)
+            return new EmbeddingSwitchResult { Outcome = EmbeddingSwitchOutcome.AlreadyCurrent };
+
+        var embedded = 0;
+        for (var pass = 1; pass <= options.MaxPasses; pass++)
+        {
+            embedded += await BuildEmbeddingSpaceAsync(store, nextEmbedding, next, options.BatchSize, cancellationToken);
+            if (!await store.TryActivateSpaceAsync(next, cancellationToken))
+                continue;
+
+            LogEmbeddingSwitched(_logger, active, next, embedded, pass);
+            await InvalidateReadCachesAsync(documentId: null, cancellationToken);
+            var total = await store.CountAsync(cancellationToken);
+            return new EmbeddingSwitchResult
+            {
+                Outcome = EmbeddingSwitchOutcome.Switched,
+                Embedded = embedded,
+                Skipped = Math.Max(0, total - embedded),
+            };
+        }
+
+        throw new FluxIndex.Core.Domain.Exceptions.EmbeddingSwitchIncompleteException(next, options.MaxPasses);
+    }
+
+    /// <summary>
+    /// Removes the embedding space of <paramref name="identity"/> from the vector store — the space an embedding switch left
+    /// behind (<see cref="SwitchEmbeddingAsync"/>), or one it built and never activated. The active space cannot be dropped.
+    /// </summary>
+    /// <returns>True when a space was removed; false when the store holds none of that identity.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="identity"/> is the active space.</exception>
+    /// <exception cref="NotSupportedException">The vector store does not keep embedding spaces.</exception>
+    public Task<bool> DropEmbeddingSpaceAsync(EmbeddingIdentity identity, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        return _vectorStore.DropEmbeddingSpaceAsync(identity, cancellationToken);
+    }
+
+    /// <summary>One build pass: embeds every chunk the space of <paramref name="next"/> lacks, batch by batch.</summary>
+    private static async Task<int> BuildEmbeddingSpaceAsync(
+        IVectorStore store, IEmbeddingService nextEmbedding, EmbeddingIdentity next, int batchSize, CancellationToken cancellationToken)
+    {
+        var embedded = 0;
+        var previousBatch = new Dictionary<string, string>(StringComparer.Ordinal);
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var ids = await store.GetChunkIdsMissingFromSpaceAsync(next, batchSize, cancellationToken);
+            if (ids.Count == 0)
+                return embedded;
+
+            // Read from the active space; a chunk deleted since the ids were listed is simply not there.
+            var chunks = (await store.GetChunksByIdsAsync(ids, cancellationToken)).ToList();
+            if (chunks.Count == 0)
+                continue;
+
+            // A chunk the previous batch wrote with the same text is reported missing again only when the store did not keep
+            // the write; reading it again would loop forever.
+            if (chunks.FirstOrDefault(c => previousBatch.TryGetValue(c.Id, out var text) && text == c.Content) is { } repeated)
+                throw new InvalidOperationException(
+                    $"{store.GetType().Name} still reports chunk '{repeated.Id}' as missing from embedding space {next} after it was written there; stopping the switch.");
+
+            var vectors = (await nextEmbedding.GenerateEmbeddingsBatchAsync(chunks.Select(c => c.Content).ToList(), cancellationToken)).ToList();
+            if (vectors.Count != chunks.Count || vectors.Any(v => v is not { Length: > 0 } || v.Length != next.Dimension))
+                throw new InvalidOperationException(
+                    $"The next embedding model {next} did not return a {next.Dimension}-dimensional vector for each of {chunks.Count} chunk(s); stopping so the same batch is not read again forever.");
+
+            for (var i = 0; i < chunks.Count; i++)
+                chunks[i].Embedding = vectors[i];
+            nextEmbedding.StampVectorSpace(chunks);
+
+            await store.StoreInSpaceAsync(next, chunks, cancellationToken);
+            previousBatch.Clear();
+            foreach (var chunk in chunks)
+                previousBatch[chunk.Id] = chunk.Content;
+            embedded += chunks.Count;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Switched the active embedding space from {Previous} to {Next}: {Embedded} chunk(s) embedded in {Passes} pass(es)")]
+    private static partial void LogEmbeddingSwitched(ILogger logger, EmbeddingIdentity previous, EmbeddingIdentity next, int embedded, int passes);
+
     private string CurrentVectorSpaceRevision()
     {
         if (IsKeywordOnly)

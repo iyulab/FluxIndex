@@ -22,6 +22,21 @@ public class SQLiteDbContext : DbContext
 
     public DbSet<VectorEntity> Vectors { get; set; }
 
+    /// <summary>The table every space of the store starts in: the vectors of the first recorded embedding identity.</summary>
+    internal const string DefaultVectorTable = "vectors";
+
+    /// <summary>
+    /// The table <see cref="Vectors"/> maps to — one table per embedding space. Set right after the context is created and
+    /// before it is first used; the model is cached per table name (<see cref="VectorTableModelCacheKeyFactory"/>).
+    /// </summary>
+    internal string VectorTableName { get; set; } = DefaultVectorTable;
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        base.OnConfiguring(optionsBuilder);
+        optionsBuilder.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, VectorTableModelCacheKeyFactory>();
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -29,7 +44,7 @@ public class SQLiteDbContext : DbContext
         // Configure VectorEntity
         modelBuilder.Entity<VectorEntity>(entity =>
         {
-            entity.ToTable("vectors");
+            entity.ToTable(VectorTableName);
 
             entity.HasKey(e => e.Id);
 
@@ -77,4 +92,20 @@ public class SQLiteDbContext : DbContext
             entity.HasIndex(e => e.ChunkIndex);
         });
     }
+}
+
+/// <summary>
+/// Keys the EF Core model cache on the vector table name as well as the context type.
+/// </summary>
+/// <remarks>
+/// EF Core builds a context's model once per context type and reuses it for every later instance. The table
+/// <see cref="SQLiteDbContext.Vectors"/> maps to differs per embedding space, so without this key the first space used in a
+/// process would fix the table for all of them, and a context meant for another space would read and write the first one.
+/// </remarks>
+internal sealed class VectorTableModelCacheKeyFactory : Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory
+{
+    public object Create(DbContext context, bool designTime)
+        => context is SQLiteDbContext sqlite
+            ? (context.GetType(), sqlite.VectorTableName, designTime)
+            : (context.GetType(), designTime);
 }

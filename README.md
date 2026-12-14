@@ -39,6 +39,13 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   null when nothing is recorded) — and compare it with your embedding service's `GetIdentity()` to tell whether the index
   was built with the configured model. sqlite-vec records the identity of its latest write (a switched model is not
   refused there, so the record says which table is current); Qdrant answers for a `Fixed` collection.
+- **Switching to another embedding model (opt-in, plain SQLite store)** — `await context.Indexer.SwitchEmbeddingAsync(nextEmbeddingService, new EmbeddingSwitchOptions { BatchSize = 64 })`
+  embeds the stored chunks with the next model into a new embedding space beside the active one (the existing `vectors`
+  table stays the space of the model it was written with — no migration), resumes where an interrupted call stopped, and
+  makes the new space active in one transaction once it holds every chunk (writes and deletes made meanwhile included).
+  Until you call it, another model is refused as before; afterwards a process still on the previous model gets
+  `EmbeddingModelMismatchException`. The previous space is kept until `Indexer.DropEmbeddingSpaceAsync(identity)` removes it.
+  Other stores report `IVectorStore.SupportsEmbeddingSpaces == false` and the call throws `NotSupportedException`.
 - **Re-embedding into a new vector-space revision** — when the embedding library starts computing different vectors for the
   same model id (it reports a new `EmbeddingIdentity.VectorSpaceRevision`), each vector already carries the revision it was
   computed in (`DocumentChunk.VectorSpaceRevision`, set by the indexer). `await context.Indexer.CountVectorsOutsideCurrentSpaceAsync()`
