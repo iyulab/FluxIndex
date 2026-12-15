@@ -435,7 +435,7 @@ active embedding space), and documents may be deleted while the list is being re
 ```csharp
 await foreach (var id in vectorStore.GetDocumentIdsAsync(ct))
 {
-    if (!await myDocuments.ExistsAsync(id, ct))
+    if (!await existsInMyTable(id, ct))
         await context.Indexer.DeleteByDocumentIdAsync(id, ct);
 }
 ```

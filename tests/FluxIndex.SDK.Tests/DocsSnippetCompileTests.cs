@@ -185,6 +185,7 @@ public class DocsSnippetCompileTests
                 StandIn("FluxIndex.Core.Application.Interfaces.IEmbeddingService", "myEmbedder"),
                 StandIn("FluxIndex.Core.Application.Interfaces.IEmbeddingService", "myEmbeddingInstance"),
                 StandIn("string[]", "files"), StandIn("System.IServiceProvider", "provider"),
+                StandIn("System.Func<string, System.Threading.CancellationToken, System.Threading.Tasks.Task<bool>>", "existsInMyTable"),
             ])),
         // What its opening block imports, plus the logging a reader who logs already has.
         new("docs/ADVANCED_RAG.md", 25, 0,
