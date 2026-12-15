@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.112.0] - 2026-12-15
 
 ### Added
 - **The plain SQLite, sqlite-vec and PostgreSQL stores can switch to another embedding model without re-indexing from scratch.** `Indexer.SwitchEmbeddingAsync(nextEmbedding, EmbeddingSwitchOptions)` probes the next model with one sentence (a failure or a dimension that does not match throws and changes nothing), embeds the stored chunks into a new embedding space beside the active one in batches of `BatchSize`, and makes it active in one transaction once it holds every chunk. Chunks written or rewritten meanwhile are embedded in another pass (at most `MaxPasses`, then `EmbeddingSwitchIncompleteException`); chunks deleted meanwhile are left out. An interrupted or cancelled call leaves the active space unchanged, and the next call embeds only what is missing. It returns `EmbeddingSwitchResult` (`AlreadyCurrent`, or `Switched` with `Embedded` / `Skipped` counts). The existing `vectors` table is the space of the model it was written with, so an existing database switches without migration; a new space is the table `vectors_<fingerprint>_<dimension>` (on PostgreSQL with its own `vector(N)` column and the same indexes as `vectors`, created when `AutoMigrate` is on). The previous space is kept until `Indexer.DropEmbeddingSpaceAsync(identity)` removes it; the active space cannot be dropped. Without the call, another model is refused exactly as before.
