@@ -2,6 +2,8 @@ using AwesomeAssertions;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Storage.SQLite;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Xunit;
 
 namespace FluxIndex.SDK.Tests;
@@ -54,6 +56,23 @@ public class KeywordLegPopulationTests
         results.Should().NotContain(r => r.Chunk.DocumentId == "doc-1",
             "a deleted document must not keep matching through the keyword leg");
         results.Should().Contain(r => r.Chunk.DocumentId == "doc-2");
+    }
+
+    [Fact]
+    public async Task DeleteDocument_WhenTheKeywordIndexCannotRemoveIt_ThrowsAndKeepsTheVectors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = Substitute.For<IVectorStore>();
+        var keyword = Substitute.For<IKeywordSearchService>();
+        keyword.DeleteByDocumentIdAsync("doc-1", Arg.Any<CancellationToken>()).ThrowsAsync(new TimeoutException("database is busy"));
+        var indexer = new Indexer(store, Substitute.For<IDocumentRepository>(), Substitute.For<IEmbeddingService>(),
+            Substitute.For<IChunkingService>(), new IndexerOptions(), keywordSearchService: keyword);
+
+        var act = () => indexer.DeleteByDocumentIdAsync("doc-1", ct);
+
+        await act.Should().ThrowAsync<TimeoutException>(
+            "a delete that reports success while the document still matches by keyword leaves the caller no reason to try again");
+        await store.DidNotReceive().DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     /// <summary>

@@ -1233,7 +1233,9 @@ public partial class Indexer
     }
 
     /// <summary>
-    /// Deletes a document: its chunks from the vector store and the keyword index, and its record.
+    /// Deletes a document: its chunks from the keyword index and the vector store, and its record. When the keyword index
+    /// cannot remove it the call throws before touching the vector store, so the document is still listed there and the same
+    /// call can be repeated.
     /// </summary>
     /// <returns>Whether anything of the document was removed — its chunks or its record.</returns>
     public async Task<bool> DeleteByDocumentIdAsync(
@@ -1600,7 +1602,17 @@ public partial class Indexer
 
             // An index kept while IndexKeyword is off still holds the previous version, which would go on matching.
             foreach (var documentId in documentIds)
-                await DeleteKeywordByDocumentIdAsync(documentId, cancellationToken);
+            {
+                try
+                {
+                    await DeleteKeywordByDocumentIdAsync(documentId, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    // The new version is stored by now; failing the call would report a document that is indexed as not.
+                    LogKeywordIndexDeleteFailed(_logger, ex, documentId);
+                }
+            }
             return;
         }
 
@@ -1658,7 +1670,8 @@ public partial class Indexer
     /// Removes a document's chunks from the keyword index. Skipping this leaves postings behind that
     /// still match queries — a deleted document reappearing through the keyword leg alone. This runs
     /// whenever a keyword index exists, including when <see cref="IndexerOptions.IndexKeyword"/> is
-    /// off, because a persistent index outlives the option.
+    /// off, because a persistent index outlives the option. A failure is the caller's: swallowing it would leave those
+    /// postings behind after a delete that reported success.
     /// </summary>
     private async Task DeleteKeywordByDocumentIdAsync(
         string documentId,
@@ -1671,9 +1684,9 @@ public partial class Indexer
         {
             await _keywordSearchService!.DeleteByDocumentIdAsync(documentId, cancellationToken);
         }
-        catch (Exception ex) when ((ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            && !(MaintainsKeywordIndex && ex is KeywordIndexUnavailableException))
+        catch (KeywordIndexUnavailableException ex) when (!MaintainsKeywordIndex)
         {
+            // Keyword indexing is off and the database has no usable index: the document was never in it.
             LogKeywordIndexDeleteFailed(_logger, ex, documentId);
         }
     }
