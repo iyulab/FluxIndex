@@ -2,6 +2,7 @@ using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.SDK;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -26,15 +27,12 @@ public static class GraphServiceCollectionExtensions
         // DbContext factory with dynamic JSON support. The store opens a context per operation, so one store instance is safe for concurrent callers. The context type itself
         // stays resolvable (scoped). The options are
         // built once, so the data source is shared rather than rebuilt per scope.
+        services.TryAddSingleton<PostgresDataSources>();
         services.AddDbContextFactory<PostgresGraphDbContext>((serviceProvider, dbOptions) =>
         {
             var options = serviceProvider.GetRequiredService<IOptions<PostgresGraphOptions>>().Value;
 
-            // NpgsqlDataSource for dynamic JSONB support
-            var dataSourceBuilder = new NpgsqlDataSourceBuilder(options.ConnectionString);
-            dataSourceBuilder.EnableDynamicJson();
-            var dataSource = dataSourceBuilder.Build();
-
+            var dataSource = serviceProvider.GetRequiredService<PostgresDataSources>().Get(options.ConnectionString);
             dbOptions.UseNpgsql(dataSource, npgsqlOptions =>
             {
                 npgsqlOptions.CommandTimeout(options.CommandTimeout);

@@ -28,18 +28,12 @@ public static class CacheServiceCollectionExtensions
         // DbContext factory with dynamic JSON and pgvector support. The cache opens a context per operation, so one store instance is safe for concurrent callers. The context type itself
         // stays resolvable (scoped). The options
         // are built once, so the data source is shared rather than rebuilt per scope.
+        services.TryAddSingleton<PostgresDataSources>();
         services.AddDbContextFactory<PostgresCacheDbContext>((serviceProvider, dbOptions) =>
         {
             var options = serviceProvider.GetRequiredService<IOptions<PostgresCacheOptions>>().Value;
 
-            // NpgsqlDataSource for dynamic JSONB support
-            // UseVector() must be on the data source too: the EF-level npgsqlOptions.UseVector() below only adds the
-            // type mappings, and writing the cached query embedding then fails with InvalidCastException.
-            var dataSourceBuilder = new NpgsqlDataSourceBuilder(options.ConnectionString);
-            dataSourceBuilder.EnableDynamicJson();
-            dataSourceBuilder.UseVector();
-            var dataSource = dataSourceBuilder.Build();
-
+            var dataSource = serviceProvider.GetRequiredService<PostgresDataSources>().Get(options.ConnectionString);
             dbOptions.UseNpgsql(dataSource, npgsqlOptions =>
             {
                 npgsqlOptions.UseVector();

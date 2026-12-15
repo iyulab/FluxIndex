@@ -159,6 +159,13 @@ Run step 1 again after upgrading FluxIndex. A process that never uses the keywor
 
 On SQLite the keyword service still creates its tables on first use; the flag only delays that.
 
+### PostgreSQL connection pool
+
+All PostgreSQL stores of one context (or one service provider) that are given the same connection string draw from
+one Npgsql pool, so `Maximum Pool Size` in that string is the ceiling for the whole context; a store with another
+connection string has its own pool. Indexing, deleting and searching never hold one connection while waiting for another, so a small pool is safe: callers
+beyond its size wait their turn, up to `Timeout` (Npgsql default 15 seconds).
+
 ## The keyword (BM25) index
 
 Hybrid search has two legs. The vector leg is the store you configured; the keyword leg is a BM25

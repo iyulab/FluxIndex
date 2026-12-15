@@ -3,6 +3,7 @@ using FluxIndex.Core.Application.Services;
 using FluxIndex.SDK;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -44,9 +45,10 @@ public static class EntityGraphServiceCollectionExtensions
 
         // A factory, not a scoped context: the store opens a context per operation, so one store instance is safe for concurrent callers. The context type itself
         // stays resolvable (scoped).
+        services.TryAddSingleton<PostgresDataSources>();
         services.AddDbContextFactory<EntityGraphDbContext>((sp, dbOptions) =>
         {
-            dbOptions.UseNpgsql(options.ConnectionString, npgsqlOptions =>
+            dbOptions.UseNpgsql(sp.GetRequiredService<PostgresDataSources>().Get(options.ConnectionString), npgsqlOptions =>
             {
                 npgsqlOptions.UseVector();
             });

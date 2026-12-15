@@ -22,7 +22,7 @@ namespace FluxIndex.Storage.PostgreSQL.KeywordSearch;
 /// </summary>
 public sealed partial class PostgresKeywordSearchService : RelationalKeywordSearchService
 {
-    private readonly string _connectionString;
+    private readonly Func<DbConnection> _connect;
     private readonly bool _autoMigrate;
     private bool _schemaGapsWarned;
 
@@ -40,10 +40,11 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
         ArgumentNullException.ThrowIfNull(options);
         // PostgreSQLOptions.CommandTimeout reaches the keyword index too, not only the vector store: a full keyword
         // rebuild on a large index needs the operator to be able to raise it.
-        _connectionString = new NpgsqlConnectionStringBuilder(options.Value.ConnectionString)
+        var connectionString = new NpgsqlConnectionStringBuilder(options.Value.ConnectionString)
         {
             CommandTimeout = options.Value.CommandTimeout,
         }.ConnectionString;
+        _connect = () => new NpgsqlConnection(connectionString);
         _autoMigrate = options.Value.AutoMigrate;
     }
 
@@ -67,7 +68,21 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
         bool autoMigrate = true)
         : base(logger, analyzer, fields)
     {
-        _connectionString = connectionString ?? throw new ArgumentNullException(nameof(connectionString));
+        ArgumentNullException.ThrowIfNull(connectionString);
+        _connect = () => new NpgsqlConnection(connectionString);
+        _autoMigrate = autoMigrate;
+    }
+
+    /// <summary>Creates the service on a data source it shares with the other stores of its provider, which owns it.</summary>
+    internal PostgresKeywordSearchService(
+        NpgsqlDataSource dataSource,
+        ILogger<PostgresKeywordSearchService> logger,
+        ITextAnalyzer? analyzer,
+        KeywordFieldOptions? fields,
+        bool autoMigrate)
+        : base(logger, analyzer, fields)
+    {
+        _connect = dataSource.CreateConnection;
         _autoMigrate = autoMigrate;
     }
 
@@ -89,11 +104,8 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
     /// </summary>
     protected override int? MaxStoredMetadataValueBytes => 1_024;
 
-    /// <summary>
-    /// A plain connection is enough here: the keyword index stores no vector-typed columns, so it
-    /// needs neither the pgvector plugin nor the dynamic-JSON data source the vector store builds.
-    /// </summary>
-    protected override DbConnection CreateConnection() => new NpgsqlConnection(_connectionString);
+    /// <inheritdoc />
+    protected override DbConnection CreateConnection() => _connect();
 
     /// <summary>
     /// Mirrors the SQLite schema one-for-one — same relations, same columns, same indexes — because

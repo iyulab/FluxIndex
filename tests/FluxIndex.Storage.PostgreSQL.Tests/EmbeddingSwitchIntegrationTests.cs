@@ -105,8 +105,9 @@ public sealed class EmbeddingSwitchIntegrationTests : IAsyncLifetime
         hit.Embedding.Should().Equal(b.Embed("chunk 3 about printers and toner"));
 
         // Startup measures the active space: a process configured for B starts; one still configured for A is told how to move.
-        PostgreSQLStorageInitializer.EnsureVectorSizeMatches(_db, 8);
-        var stale = () => PostgreSQLStorageInitializer.EnsureVectorSizeMatches(_db, 4);
+        await using var source = Npgsql.NpgsqlDataSource.Create(_db);
+        PostgreSQLStorageInitializer.EnsureVectorSizeMatches(source, 8);
+        var stale = () => PostgreSQLStorageInitializer.EnsureVectorSizeMatches(source, 4);
         stale.Should().Throw<InvalidOperationException>().WithMessage($"*{space}*vector(8)*SwitchEmbeddingAsync*");
     }
 

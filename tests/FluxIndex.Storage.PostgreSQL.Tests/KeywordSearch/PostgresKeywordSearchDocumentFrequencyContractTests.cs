@@ -38,10 +38,11 @@ public sealed class PostgresKeywordSearchDocumentFrequencyContractTests : Keywor
         });
         using var service = new PostgresKeywordSearchService(options, NullLogger<PostgresKeywordSearchService>.Instance);
 
-        var field = typeof(PostgresKeywordSearchService).GetField("_connectionString", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        var effective = new Npgsql.NpgsqlConnectionStringBuilder((string)field.GetValue(service)!);
+        var create = typeof(PostgresKeywordSearchService).GetMethod("CreateConnection", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        using var connection = (System.Data.Common.DbConnection)create.Invoke(service, null)!;
+        using var command = connection.CreateCommand();
 
-        Assert.Equal(240, effective.CommandTimeout);
+        Assert.Equal(240, command.CommandTimeout);
     }
 
     [Fact]

@@ -49,7 +49,9 @@ internal sealed class PostgreSQLStorageInitializer : IStorageInitializer
         // Part of the schema like the rest: the role that provisions it is not always the one that writes, and the writing
         // role may not be allowed to create the table when its first write needs it.
         EnsureIdentityTable(context);
-        EnsureVectorSizeMatches(postgresOptions.ConnectionString, postgresOptions.EmbeddingDimensions);
+        EnsureVectorSizeMatches(
+            scope.ServiceProvider.GetRequiredService<PostgresDataSources>().Get(postgresOptions.ConnectionString),
+            postgresOptions.EmbeddingDimensions);
         TotalChunksBackfill.Run(context, "vectors");
     }
 
@@ -59,10 +61,9 @@ internal sealed class PostgreSQLStorageInitializer : IStorageInitializer
     /// search with <c>22000: expected N dimensions, not M</c>. The mismatch is a startup error instead, naming both sizes.
     /// The table measured is the active embedding space's: <c>vectors</c>, or the table a model switch made active.
     /// </summary>
-    internal static void EnsureVectorSizeMatches(string connectionString, int configuredDimensions)
+    internal static void EnsureVectorSizeMatches(NpgsqlDataSource dataSource, int configuredDimensions)
     {
-        using var connection = new NpgsqlConnection(connectionString);
-        connection.Open();
+        using var connection = dataSource.OpenConnection();
         var table = ActiveVectorTable(connection);
         using var command = new NpgsqlCommand(
             "SELECT atttypmod FROM pg_attribute WHERE attrelid = to_regclass(@table) AND attname = 'Embedding' AND NOT attisdropped",

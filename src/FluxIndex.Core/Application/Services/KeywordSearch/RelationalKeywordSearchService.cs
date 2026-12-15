@@ -857,22 +857,40 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
     /// document was being indexed failed its caller outright.
     /// </remarks>
     private bool IsRetryableWriteFailure(Exception exception)
-        => exception is TermRowRemovedException
+        => exception is TermRowRemovedException or TermsNotRegisteredException
             || (exception is DbException db && (IsTransientConcurrencyFailure(db) || IsTermRowRemovedFailure(db)));
 
     private async Task RunWithConcurrencyRetryAsync(Func<Task> transaction, CancellationToken cancellationToken)
     {
         var attempt = 0;
+        var registered = false;
+        IReadOnlyList<string> unregistered = [];
         while (true)
         {
             try
             {
+                if (unregistered.Count > 0)
+                {
+                    await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+                    await RegisterTermsAsync(connection, unregistered, cancellationToken).ConfigureAwait(false);
+                    unregistered = [];
+                }
+
                 await transaction().ConfigureAwait(false);
                 return;
+            }
+            catch (TermsNotRegisteredException ex) when (!registered)
+            {
+                // Not a conflict: the transaction learned its terms only after it began. Once is enough, unless a
+                // concurrent cleanup removes a term again, which counts as a retry below.
+                registered = true;
+                unregistered = ex.Terms;
             }
             catch (Exception ex) when ((ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested) && (IsRetryableWriteFailure(ex) && attempt < MaxConcurrencyRetries))
             {
                 attempt++;
+                if (ex is TermsNotRegisteredException missing)
+                    unregistered = missing.Terms;
                 if (ex is DbException db && IsTransientConcurrencyFailure(db))
                     LogConcurrencyRetry(Logger, attempt, db.SqlState ?? "unknown");
                 else
@@ -930,6 +948,9 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
         CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (RegistersTermsInOwnTransaction)
+            await RegisterTermsAsync(connection, BatchTerms(tokenized), cancellationToken).ConfigureAwait(false);
+
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         try
@@ -975,9 +996,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
         // only at the end, just before their document frequency moves (ApplyDocumentFrequencyDeltaAsync).
         var termIds = await AcquireTermIdsAsync(
             connection,
-            TermAcquisitionOrder(tokenized
-                .Select(t => (IEnumerable<string>)t.Terms)
-                .Concat(tokenized.SelectMany(t => t.FieldTerms.Select(f => (IEnumerable<string>)f.Terms)))),
+            BatchTerms(tokenized),
             cancellationToken).ConfigureAwait(false);
 
         foreach (var id in termIds.Values)
@@ -990,6 +1009,33 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
         await ApplyDocumentFrequencyDeltaAsync(connection, frequencies, affectedTermIds, cancellationToken).ConfigureAwait(false);
         await ApplyStatisticsDeltaAsync(connection, statistics, cancellationToken).ConfigureAwait(false);
         return indexedChunks;
+    }
+
+    /// <summary>Every term a batch writes, body and fields alike, in <see cref="TermAcquisitionOrder"/>.</summary>
+    private static IReadOnlyList<string> BatchTerms(
+        IReadOnlyList<(DocumentChunk Chunk, List<string> Terms, List<(string Field, List<string> Terms)> FieldTerms)> tokenized)
+        => TermAcquisitionOrder(tokenized
+            .Select(t => (IEnumerable<string>)t.Terms)
+            .Concat(tokenized.SelectMany(t => t.FieldTerms.Select(f => (IEnumerable<string>)f.Terms))));
+
+    /// <summary>
+    /// Commits a row for every term that has none, on a connection that is in no transaction. The caller may go on to
+    /// write on the same connection: holding one while renting another would deadlock a pool that as many writers share
+    /// as it has connections.
+    /// </summary>
+    private async Task RegisterTermsAsync(DbConnection connection, IReadOnlyList<string> orderedTerms, CancellationToken cancellationToken)
+    {
+        // Most of a batch's vocabulary is usually registered already - every term of a re-indexed chunk is - and a lookup
+        // is far cheaper than an insert that conflicts on each of them.
+        var ids = new Dictionary<string, long>(orderedTerms.Count, StringComparer.Ordinal);
+        await ReadTermIdsAsync(connection, orderedTerms, ids, cancellationToken).ConfigureAwait(false);
+        var missing = orderedTerms.Where(term => !ids.ContainsKey(term)).ToList();
+        if (missing.Count == 0)
+            return;
+
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await InsertTermsAsync(connection, missing, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1019,16 +1065,15 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
             .ToList();
 
     /// <summary>
-    /// Makes sure every term in <paramref name="orderedTerms"/> has a row and returns the ids by normalized
-    /// term, without locking any term row. Only the terms that have no row yet are inserted, in the given order.
+    /// The ids of every term in <paramref name="orderedTerms"/> by normalized term, read without locking any term row.
     /// </summary>
     /// <remarks>
-    /// Where <see cref="RegistersTermsInOwnTransaction"/> holds, new rows are committed before this returns, so a
-    /// writer sharing a new word waits for this short registration at most, never for the caller's transaction.
+    /// Where <see cref="RegistersTermsInOwnTransaction"/> holds, terms without a row are not inserted here: they are
+    /// reported with <see cref="TermsNotRegisteredException"/>, and <see cref="RunWithConcurrencyRetryAsync"/> commits them
+    /// once this transaction has given its connection back, then runs it again. A writer sharing a new word waits for that
+    /// short registration at most, never for a whole transaction. Elsewhere the terms are inserted on the transaction.
     /// A term row can be removed by another writer's zero-frequency cleanup between registration and the end of
     /// the caller's transaction; <see cref="LockTermRowsAsync"/> detects that and the transaction is retried.
-    /// The ids are read on the caller's transaction, which must see rows committed after it began (READ COMMITTED, the
-    /// default): under REPEATABLE READ the new rows would stay invisible and every attempt would be retried away.
     /// </remarks>
     private async Task<Dictionary<string, long>> AcquireTermIdsAsync(
         DbConnection connection,
@@ -1039,28 +1084,16 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
         if (orderedTerms.Count == 0)
             return ids;
 
-        // Most of a batch's vocabulary is usually registered already - every term of a re-indexed or rebuilt chunk is -
-        // and a lookup is far cheaper than an insert that conflicts on each of them.
         await ReadTermIdsAsync(connection, orderedTerms, ids, cancellationToken).ConfigureAwait(false);
         var missing = orderedTerms.Where(term => !ids.ContainsKey(term)).ToList();
         if (missing.Count == 0)
             return ids;
 
         if (RegistersTermsInOwnTransaction)
-        {
-            await using var registration = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await using var transaction = await registration.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-            await InsertTermsAsync(registration, missing, cancellationToken).ConfigureAwait(false);
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            await InsertTermsAsync(connection, missing, cancellationToken).ConfigureAwait(false);
-        }
+            throw new TermsNotRegisteredException(missing);
 
+        await InsertTermsAsync(connection, missing, cancellationToken).ConfigureAwait(false);
         await ReadTermIdsAsync(connection, missing, ids, cancellationToken).ConfigureAwait(false);
-
-        // Registered a moment ago and gone already: a concurrent cleanup removed a row no chunk held yet.
         if (ids.Count != orderedTerms.Count)
             throw new TermRowRemovedException();
 
@@ -1145,6 +1178,13 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
             : base("A keyword index term row was removed by a concurrent writer before this transaction used it.")
         {
         }
+    }
+
+    /// <summary>A write transaction needs terms that have no row yet; they are committed outside it and it runs again.</summary>
+    private sealed class TermsNotRegisteredException(IReadOnlyList<string> terms)
+        : Exception("A keyword index transaction needs terms that are not registered yet.")
+    {
+        public IReadOnlyList<string> Terms { get; } = terms;
     }
 
     /// <summary>Attempts allowed after the first, when a transaction loses a lock cycle.</summary>
@@ -1619,9 +1659,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
             // the postings their deletion removes, every term row locked only at the end.
             var termIds = await AcquireTermIdsAsync(
                 connection,
-                TermAcquisitionOrder(tokenized
-                    .Select(t => (IEnumerable<string>)t.Terms)
-                    .Concat(tokenized.SelectMany(t => t.FieldTerms.Select(f => (IEnumerable<string>)f.Terms)))),
+                BatchTerms(tokenized),
                 cancellationToken).ConfigureAwait(false);
             var affectedTermIds = new HashSet<long>(termIds.Values);
             var statistics = new StatisticsDelta();

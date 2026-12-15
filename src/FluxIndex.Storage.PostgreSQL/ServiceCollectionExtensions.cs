@@ -36,23 +36,16 @@ public static class ServiceCollectionExtensions
         // Configure options
         services.Configure(configureOptions);
 
+        services.TryAddSingleton<PostgresDataSources>();
+
         // Register a DbContext factory with NpgsqlDataSource for dynamic JSON support. The store opens
         // a context per operation, so one store instance is safe for concurrent callers; the factory's
-        // options are built once, so the data source (and its connection pool) is shared rather than
-        // rebuilt per scope. The context type itself stays resolvable (scoped).
+        // data source (and its connection pool) is shared by every PostgreSQL store of this provider. The context type itself stays resolvable (scoped).
         services.AddDbContextFactory<FluxIndexDbContext>((serviceProvider, options) =>
         {
             var postgresOptions = serviceProvider.GetRequiredService<IOptions<PostgreSQLOptions>>().Value;
 
-            // Build NpgsqlDataSource with dynamic JSON support for Dictionary<string, object>.
-            // UseVector() MUST also be registered at the data-source level: the EF-level
-            // npgsqlOptions.UseVector() below only adds EF type mappings, and writing
-            // Pgvector.Vector parameters fails with InvalidCastException without the plugin.
-            var dataSourceBuilder = new NpgsqlDataSourceBuilder(postgresOptions.ConnectionString);
-            dataSourceBuilder.EnableDynamicJson();
-            dataSourceBuilder.UseVector();
-            var dataSource = dataSourceBuilder.Build();
-
+            var dataSource = serviceProvider.GetRequiredService<PostgresDataSources>().Get(postgresOptions.ConnectionString);
             options.UseNpgsql(dataSource, npgsqlOptions =>
             {
                 npgsqlOptions.UseVector();
@@ -113,17 +106,12 @@ public static class ServiceCollectionExtensions
         // Register a DbContext factory: the store opens a context per operation, so one store instance is safe for concurrent callers. The context type itself
         // stays resolvable (scoped). The options are built
         // once, so the data source is shared rather than rebuilt per scope.
+        services.TryAddSingleton<PostgresDataSources>();
         services.AddDbContextFactory<FluxIndexQuantizedDbContext>((serviceProvider, options) =>
         {
             var postgresOptions = serviceProvider.GetRequiredService<IOptions<PostgreSQLQuantizedOptions>>().Value;
 
-            // Same data-source requirements as the non-quantized path: vector plugin for
-            // Pgvector.Vector parameter writes + dynamic JSON for Dictionary<string, object>.
-            var dataSourceBuilder = new NpgsqlDataSourceBuilder(postgresOptions.ConnectionString);
-            dataSourceBuilder.EnableDynamicJson();
-            dataSourceBuilder.UseVector();
-            var dataSource = dataSourceBuilder.Build();
-
+            var dataSource = serviceProvider.GetRequiredService<PostgresDataSources>().Get(postgresOptions.ConnectionString);
             options.UseNpgsql(dataSource, npgsqlOptions =>
             {
                 npgsqlOptions.UseVector();
@@ -210,8 +198,9 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
+        services.TryAddSingleton<PostgresDataSources>();
         services.AddSingleton(sp => new KeywordSearch.PostgresKeywordSearchService(
-            connectionString,
+            sp.GetRequiredService<PostgresDataSources>().Get(connectionString),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<KeywordSearch.PostgresKeywordSearchService>>(),
             sp.GetService<FluxIndex.Core.Application.Interfaces.ITextAnalyzer>(),
             sp.GetService<FluxIndex.Core.Application.Services.KeywordSearch.KeywordFieldOptions>(),
