@@ -63,7 +63,7 @@ internal static class RelationalSchemaProvisioner
     public static void Provision(DbContext context)
     {
         EnsureDatabase(context);
-        ProvisionTables(context, context.Database.GetService<IRelationalDatabaseCreator>());
+        ProvisionTables(context);
     }
 
     /// <summary>
@@ -92,15 +92,10 @@ internal static class RelationalSchemaProvisioner
     /// Provision the owned relations, assuming the database itself exists. Use when the caller has
     /// already had to connect (for example to install an extension) before provisioning.
     /// </summary>
-    public static void ProvisionTables(DbContext context)
-    {
-        ProvisionTables(context, context.Database.GetService<IRelationalDatabaseCreator>());
-    }
+    public static void ProvisionTables(DbContext context) =>
+        PostgresSchemaLock.Run(context.Database.GetDbConnection(), () => ProvisionTablesLocked(context));
 
-    private static void ProvisionTables(DbContext context, IRelationalDatabaseCreator creator) =>
-        PostgresSchemaLock.Run(context.Database.GetDbConnection(), () => ProvisionTablesLocked(context, creator));
-
-    private static void ProvisionTablesLocked(DbContext context, IRelationalDatabaseCreator creator)
+    private static void ProvisionTablesLocked(DbContext context)
     {
         var owned = GetOwnedRelations(context);
         var existing = GetExistingRelations(context, owned);
@@ -113,7 +108,7 @@ internal static class RelationalSchemaProvisioner
                 return;
 
             case SchemaInitializationPlan.CreateAll:
-                creator.CreateTables();
+                CreateTables(context);
                 return;
 
             default:
@@ -127,6 +122,17 @@ internal static class RelationalSchemaProvisioner
                     "can recreate the schema, create the missing relations to match the model, or turn " +
                     "auto-migration off for this component and manage the schema externally.");
         }
+    }
+
+    /// <summary>
+    /// Creates the model's relations on the connection that holds the schema lock. <c>IRelationalDatabaseCreator.CreateTables()</c>
+    /// runs the same statements but opens the connection itself to reload the types, and refuses one that is open. Sent as
+    /// one command, the script is one implicit transaction: a failure leaves no partial schema.
+    /// </summary>
+    private static void CreateTables(DbContext context)
+    {
+        ExecuteNonQuery(context, context.Database.GenerateCreateScript());
+        WithOpenConnection(context, connection => ((Npgsql.NpgsqlConnection)connection).ReloadTypes());
     }
 
     /// <summary>

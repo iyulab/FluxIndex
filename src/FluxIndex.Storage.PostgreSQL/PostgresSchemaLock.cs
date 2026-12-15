@@ -1,4 +1,5 @@
 using System;
+using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,9 +16,10 @@ namespace FluxIndex.Storage.PostgreSQL;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The lock is held on a connection of its own, cloned from the one the DDL runs on (same database, same credentials):
-/// an advisory lock is database-wide, so the session holding it need not be the one creating the schema — and EF's
-/// <c>CreateTables()</c> opens and closes its connection itself, so the lock could not stay on that one.
+/// The lock is held on the connection the DDL runs on, so creating the schema takes one pooled connection per caller. A
+/// second one for the lock starved a small pool: callers waiting their turn filled it, and the one holding the lock could
+/// not open the connection its statements needed. A closed connection is opened first and stays open for the whole block;
+/// EF neither reopens nor closes a connection it did not open.
 /// </para>
 /// <para>
 /// One key for every FluxIndex component: the vector store, the keyword index, the graph and the cache all create
@@ -26,9 +28,9 @@ namespace FluxIndex.Storage.PostgreSQL;
 /// checked, never during normal reads and writes.
 /// </para>
 /// <para>
-/// Not re-entrant: the lock is held by a separate session, so a nested <c>Run</c> would wait on its own caller forever.
-/// Wrap each block of DDL on its own, never a caller that already takes it (<c>ProvisionTables</c>,
-/// <c>EnsureVectorExtension</c>).
+/// The block must run its statements on that connection and leave it open: the lock belongs to the session. PostgreSQL
+/// lets a session take the lock again, so a nested <c>Run</c> on the same connection is harmless, while one on another
+/// connection would wait on its own caller forever.
 /// </para>
 /// </remarks>
 internal static class PostgresSchemaLock
@@ -39,46 +41,80 @@ internal static class PostgresSchemaLock
     private static readonly string LockSql = FormattableString.Invariant($"SELECT pg_advisory_lock({Key})");
     private static readonly string UnlockSql = FormattableString.Invariant($"SELECT pg_advisory_unlock({Key})");
 
-    /// <summary>Runs <paramref name="action"/> while holding the lock in the database <paramref name="connection"/> points at.</summary>
+    /// <summary>Runs <paramref name="action"/> while <paramref name="connection"/> holds the lock in its database.</summary>
     public static void Run(DbConnection connection, Action action)
     {
-        using var holder = Clone(connection);
-        holder.Open();
-        Execute(holder, LockSql);
+        var openedHere = connection.State != ConnectionState.Open;
+        if (openedHere)
+            connection.Open();
         try
         {
-            action();
+            try
+            {
+                Execute(connection, LockSql);
+                action();
+            }
+            finally
+            {
+                try
+                {
+                    Execute(connection, UnlockSql);
+                }
+                catch (Exception ex) when (ex is DbException or InvalidOperationException)
+                {
+                    Discard(connection);
+                }
+            }
         }
         finally
         {
-            Execute(holder, UnlockSql);
+            if (openedHere)
+                connection.Close();
         }
     }
 
-    /// <summary>Runs <paramref name="action"/> while holding the lock in the database <paramref name="connection"/> points at.</summary>
+    /// <summary>Runs <paramref name="action"/> while <paramref name="connection"/> holds the lock in its database.</summary>
     public static async Task RunAsync(DbConnection connection, Func<Task> action, CancellationToken cancellationToken)
     {
-        await using var holder = Clone(connection);
-        await holder.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await ExecuteAsync(holder, LockSql, cancellationToken).ConfigureAwait(false);
+        var openedHere = connection.State != ConnectionState.Open;
+        if (openedHere)
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await action().ConfigureAwait(false);
+            try
+            {
+                await ExecuteAsync(connection, LockSql, cancellationToken).ConfigureAwait(false);
+                await action().ConfigureAwait(false);
+            }
+            finally
+            {
+                try
+                {
+                    // Not the caller's token: an unlock skipped on cancellation would leave the lock on a pooled
+                    // connection. Unlocking what a cancelled wait never took is only a warning on the server.
+                    await ExecuteAsync(connection, UnlockSql, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is DbException or InvalidOperationException)
+                {
+                    Discard(connection);
+                }
+            }
         }
         finally
         {
-            // Not the caller's token: an unlock skipped on cancellation would hold the lock until the pooled
-            // connection is reset.
-            await ExecuteAsync(holder, UnlockSql, CancellationToken.None).ConfigureAwait(false);
+            if (openedHere)
+                await connection.CloseAsync().ConfigureAwait(false);
         }
     }
 
-    // NpgsqlConnection.Clone keeps the data source and its authentication, which a connection string read back from an
-    // opened connection may no longer carry.
-    private static NpgsqlConnection Clone(DbConnection connection) =>
-        connection is NpgsqlConnection npgsql
-            ? (NpgsqlConnection)((ICloneable)npgsql).Clone()
-            : throw new ArgumentException($"Expected an {nameof(NpgsqlConnection)}, got {connection.GetType().Name}.", nameof(connection));
+    // The unlock is refused when the connection broke (the server has released the lock with the session) or when the block
+    // failed inside the caller's transaction. A pooled session would keep the lock, so it must not go back to the pool:
+    // clearing the pool ends it when the connection closes. The block's own exception is the one the caller sees.
+    private static void Discard(DbConnection connection)
+    {
+        if (connection is NpgsqlConnection npgsql)
+            NpgsqlConnection.ClearPool(npgsql);
+    }
 
     private static void Execute(DbConnection connection, string sql)
     {

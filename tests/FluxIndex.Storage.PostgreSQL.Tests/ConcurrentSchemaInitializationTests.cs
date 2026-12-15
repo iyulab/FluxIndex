@@ -96,6 +96,81 @@ public sealed class ConcurrentSchemaInitializationTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Creating the schema takes one connection per starter. With a second one for the lock, starters waiting their turn
+    /// filled the pool and the one holding the lock could not open the connection its statements needed.
+    /// </summary>
+    [Fact]
+    public async Task Keyword_indexes_sharing_a_pool_of_one_connection_all_start()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var connectionString = OneConnection(await FreshDatabaseAsync("kw_small", ct));
+        var services = Enumerable.Range(0, Starters)
+            .Select(_ => new PostgresKeywordSearchService(connectionString, NullLogger<PostgresKeywordSearchService>.Instance))
+            .ToList();
+        try
+        {
+            await Task.WhenAll(services.Select(s => Task.Run(() => s.EnsureSchemaAsync(ct), ct)));
+            (await RegClassAsync(connectionString, "public.bm25_terms", ct)).Should().NotBeNull();
+        }
+        finally
+        {
+            services.ForEach(s => s.Dispose());
+        }
+    }
+
+    [Fact]
+    public async Task A_vector_store_whose_pool_has_one_connection_starts_on_a_database_that_does_not_exist_yet()
+    {
+        var connectionString = OneConnection(new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = "vs_small" }.ConnectionString);
+        var services = new ServiceCollection();
+        services.AddPostgreSQLVectorStore(connectionString);
+        await using var provider = services.BuildServiceProvider();
+
+        new PostgreSQLStorageInitializer().InitializeSync(provider);
+
+        (await RegClassAsync(connectionString, "public.fluxindex_vector_identity", TestContext.Current.CancellationToken)).Should().NotBeNull();
+    }
+
+    /// <summary>A statement that fails must not leave the lock behind on a pooled connection: the next starter would wait for good.</summary>
+    [Fact]
+    public async Task A_failed_schema_statement_releases_the_lock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var first = new NpgsqlConnection(_container.GetConnectionString());
+        await first.OpenAsync(ct);
+
+        // Inside a transaction the failure also refuses the unlock, so the connection itself has to go.
+        await using (var transaction = await first.BeginTransactionAsync(ct))
+        {
+            var fail = () => PostgresSchemaLock.RunAsync(first, async () =>
+            {
+                await using var command = new NpgsqlCommand("SELECT * FROM no_such_relation", first, transaction);
+                await command.ExecuteNonQueryAsync(ct);
+            }, ct);
+            (await fail.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.UndefinedTable);
+        }
+
+        await first.CloseAsync();
+
+        await using var second = new NpgsqlConnection(_container.GetConnectionString());
+        await second.OpenAsync(ct);
+        await using var tryLock = new NpgsqlCommand($"SELECT pg_try_advisory_lock({PostgresSchemaLock.Key})", second);
+        var taken = false;
+        for (var attempt = 0; attempt < 20 && !taken; attempt++)
+        {
+            // The server ends a closed session on its own time.
+            taken = (bool)(await tryLock.ExecuteScalarAsync(ct))!;
+            if (!taken)
+                await Task.Delay(100, ct);
+        }
+
+        taken.Should().BeTrue();
+    }
+
+    private static string OneConnection(string connectionString) =>
+        new NpgsqlConnectionStringBuilder(connectionString) { MaxPoolSize = 1, Timeout = 5 }.ConnectionString;
+
     private async Task<string> FreshDatabaseAsync(string name, CancellationToken ct)
     {
         await using (var connection = new NpgsqlConnection(_container.GetConnectionString()))

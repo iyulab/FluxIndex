@@ -5,6 +5,7 @@ using FluxIndex.Core.Domain.Exceptions;
 using FluxIndex.Core.Domain.ValueObjects;
 using FluxIndex.SDK;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -25,12 +26,17 @@ public sealed class RecordedIdentityTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         await _container.StartAsync();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddPostgreSQLVectorStore(_container.GetConnectionString());
-        _provider = services.BuildServiceProvider();
+        _provider = Provider(_container.GetConnectionString());
         foreach (var initializer in _provider.GetServices<IStorageInitializer>())
             initializer.InitializeSync(_provider);
+    }
+
+    private static ServiceProvider Provider(string connectionString)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddPostgreSQLVectorStore(connectionString);
+        return services.BuildServiceProvider();
     }
 
     public async ValueTask DisposeAsync()
@@ -82,13 +88,28 @@ public sealed class RecordedIdentityTests : IAsyncLifetime
     /// <summary>
     /// The identity table is created on first use. On a fresh database many first writes arrive together, and PostgreSQL does not
     /// make concurrent "CREATE TABLE IF NOT EXISTS" of one name safe: a loser can fail with a unique violation on the catalogue
-    /// (23505) instead of the "already exists" no-op. Every one of them must succeed.
+    /// (23505) instead of the "already exists" no-op. Every one of them must succeed, also when there are more callers than
+    /// pooled connections: creating the table takes one connection per caller, so a full pool only makes them wait.
     /// </summary>
-    [Fact]
-    public async Task ManyFirstWritesOnAFreshDatabase_AllSucceed_AndRecordOneIdentity()
+    [Theory]
+    [InlineData(64)]
+    [InlineData(4)]
+    [InlineData(1)]
+    public async Task ManyFirstWritesOnAFreshDatabase_AllSucceed_AndRecordOneIdentity(int maxPoolSize)
     {
         var ct = TestContext.Current.CancellationToken;
         const int Callers = 16;
+
+        // Provisioning creates the table; the first write creates it where a database was provisioned before it existed.
+        await using (var connection = new NpgsqlConnection(_container.GetConnectionString()))
+        {
+            await connection.OpenAsync(ct);
+            await using var drop = new NpgsqlCommand("DROP TABLE fluxindex_vector_identity", connection);
+            await drop.ExecuteNonQueryAsync(ct);
+        }
+
+        await _provider.DisposeAsync();
+        _provider = Provider(new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { MaxPoolSize = maxPoolSize }.ConnectionString);
         using var start = new ManualResetEventSlim(false);
 
         var writes = Enumerable.Range(0, Callers).Select(_ => Task.Run(async () =>
