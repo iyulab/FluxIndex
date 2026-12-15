@@ -109,6 +109,8 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   (`IGraphStore.DeleteCommunitiesAsync`); `IGraphRAGService.ForgetChunksAsync` removes what replaced or deleted chunks left in the graph. Both it and `ReassignChunksAsync` are
   safe beside a concurrent build of the same partition (the store's `RemoveEntityChunksAsync` / `RemapEntityChunksAsync`
   change each entity as one write).
+- **Listing the documents a store holds** — `IVectorStore.GetDocumentIdsAsync()` streams each document id once, so a host
+  with its own document table can delete what a failed delete left in the index (`docs/GUIDE.md`).
 - **Moving a document without re-embedding** — `IVectorStore.ReassignDocumentAsync(oldDocumentId, newDocumentId,
   chunkIdMap, metadataUpdates)`, `IKeywordSearchService.ReassignDocumentAsync` (same arguments) and
   `IGraphRAGService.ReassignChunksAsync` move a document's chunks to a new document id and new chunk ids, keeping the

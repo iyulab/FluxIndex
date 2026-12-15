@@ -1,3 +1,4 @@
+using FluxIndex.Storage.Shared;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Services.Base;
 using FluxIndex.Core.Application.Utilities;
@@ -808,6 +809,10 @@ public partial class PostgreSQLVectorStore : VectorStoreBase
 
     private static IQueryable<VectorEntity> OutsideSpace(FluxIndexDbContext context, string vectorSpaceRevision) =>
         context.Vectors.Where(v => v.VectorSpaceRevision == null || v.VectorSpaceRevision != vectorSpaceRevision);
+
+    /// <inheritdoc />
+    public override IAsyncEnumerable<string> GetDocumentIdsAsync(CancellationToken cancellationToken = default)
+        => DocumentIdPages.ReadAsync(ct => OpenActiveAsync(ct), context => context.Vectors.Select(v => v.DocumentId), cancellationToken);
 
     public override async Task<int> GetDistinctDocumentCountAsync(CancellationToken cancellationToken = default)
     {

@@ -36,6 +36,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\DocumentIdPages.cs" Link="Shared\DocumentIdPages.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\FluxIndex.Core\FluxIndex.Core.csproj" />
     <ProjectReference Include="..\FluxIndex.SDK\FluxIndex.SDK.csproj" />
   </ItemGroup>

@@ -1,3 +1,4 @@
+using FluxIndex.Storage.Shared;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Utilities;
 using FluxIndex.Core.Domain.Entities;
@@ -357,6 +358,10 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
 
     public Task<int> GetCountAsync(CancellationToken cancellationToken = default)
         => CountAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public IAsyncEnumerable<string> GetDocumentIdsAsync(CancellationToken cancellationToken = default)
+        => DocumentIdPages.ReadAsync(_contextFactory.CreateDbContextAsync, context => context.Vectors.Select(v => v.DocumentId), cancellationToken);
 
     public async Task<int> GetDistinctDocumentCountAsync(CancellationToken cancellationToken = default)
     {

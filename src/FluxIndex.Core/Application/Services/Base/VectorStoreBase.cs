@@ -577,6 +577,10 @@ public abstract partial class VectorStoreBase : IVectorStore
     }
 
     /// <inheritdoc />
+    public virtual IAsyncEnumerable<string> GetDocumentIdsAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not list document ids.");
+
+    /// <inheritdoc />
     /// <remarks>The recorded embedding identity goes with the vectors: the next write records the identity bound then.</remarks>
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {

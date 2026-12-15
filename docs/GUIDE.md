@@ -426,6 +426,22 @@ var context = FluxIndexContext.CreateBuilder()
 > `FailOnCollectionMismatch = true` to make it a startup failure instead — a created collection is
 > left in place either way, since deleting it would put a destructive call on the startup path.
 
+### Finding documents a failed delete left behind
+
+When your own table is the source of truth for documents, a delete that failed half-way leaves chunks in the
+index. `GetDocumentIdsAsync` lists the document ids the store holds (each once, in no promised order, from the
+active embedding space), and documents may be deleted while the list is being read:
+
+```csharp
+await foreach (var id in vectorStore.GetDocumentIdsAsync(ct))
+{
+    if (!await myDocuments.ExistsAsync(id, ct))
+        await context.Indexer.DeleteByDocumentIdAsync(id, ct);
+}
+```
+
+A store that does not implement it throws `NotSupportedException` rather than returning an empty list.
+
 ### AI Services
 
 ```csharp

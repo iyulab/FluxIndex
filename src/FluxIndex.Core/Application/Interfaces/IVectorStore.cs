@@ -218,6 +218,18 @@ public interface IVectorStore
         => Task.FromResult(0);
 
     /// <summary>
+    /// Lists the ids of the documents whose chunks this store holds, each once and in no promised order. A host that keeps
+    /// its own document table finds the rows a failed or interrupted delete left behind by comparing the two.
+    /// </summary>
+    /// <remarks>
+    /// Read from the active embedding space, like search. Documents may be deleted while the list is being read; one
+    /// added meanwhile may or may not appear.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">This store does not implement the listing. An empty list always means an empty store.</exception>
+    IAsyncEnumerable<string> GetDocumentIdsAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not list document ids.");
+
+    /// <summary>
     /// Checks if any vectors exist for a given document.
     /// Used by integrity checks to detect missing embeddings.
     /// </summary>

@@ -1,3 +1,5 @@
+using FluxIndex.Storage.Shared;
+using System.Runtime.CompilerServices;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Models;
 using FluxIndex.Core.Application.Services.Base;
@@ -1843,6 +1845,19 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
     public async Task<int> GetCountAsync(CancellationToken cancellationToken = default)
     {
         return await CountAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<string> GetDocumentIdsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken);
+
+        var documentIds = !_sqliteVecAvailable && _options.FallbackToInMemoryOnError
+            ? _fallbackStore.Value.GetDocumentIdsAsync(cancellationToken)
+            : DocumentIdPages.ReadAsync(
+                _contextFactory.CreateDbContextAsync, context => context.VectorChunks.Select(c => c.DocumentId), cancellationToken);
+        await foreach (var documentId in documentIds)
+            yield return documentId;
     }
 
     public async Task<int> GetDistinctDocumentCountAsync(CancellationToken cancellationToken = default)

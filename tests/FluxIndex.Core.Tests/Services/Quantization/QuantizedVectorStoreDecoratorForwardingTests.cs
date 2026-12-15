@@ -58,11 +58,14 @@ public class QuantizedVectorStoreDecoratorForwardingTests
         _inner.VerifyHealthAsync(Arg.Any<CancellationToken>()).Returns(false);
         _inner.GetDistinctDocumentCountAsync(Arg.Any<CancellationToken>()).Returns(42);
         _inner.HasVectorsForDocumentAsync("doc", Arg.Any<CancellationToken>()).Returns(true);
+        _inner.GetDocumentIdsAsync(Arg.Any<CancellationToken>()).Returns(new[] { "doc" }.ToAsyncEnumerable());
         var decorator = CreateDecorator();
 
         (await decorator.VerifyHealthAsync(TestContext.Current.CancellationToken)).Should().BeFalse();
         (await decorator.GetDistinctDocumentCountAsync(TestContext.Current.CancellationToken)).Should().Be(42);
         (await decorator.HasVectorsForDocumentAsync("doc", TestContext.Current.CancellationToken)).Should().BeTrue();
+        (await decorator.GetDocumentIdsAsync(TestContext.Current.CancellationToken).ToListAsync(TestContext.Current.CancellationToken))
+            .Should().Equal("doc");
     }
 
     [Fact]

@@ -8,6 +8,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ## [Unreleased]
 
 ### Added
+- **`IVectorStore.GetDocumentIdsAsync`** lists the ids of the documents a store holds, so a host with its own document table can find and delete what a failed delete left in the index. Implemented by every FluxIndex store; a store of your own throws `NotSupportedException` until it implements it.
 - **`KeywordIndexUnavailableException`**: the keyword index cannot be used until someone changes the database (missing tables while automatic migration is off, or a privilege the role lacks). The message names what is missing.
 - **The PostgreSQL schema can be built by one role and used by another that only reads and writes rows.** `PostgresKeywordSearchService` takes `autoMigrate` (the options constructor reads `PostgreSQLOptions.AutoMigrate`), and provisioning also creates the `fluxindex_vector_identity` table. See "Opt out per component" in `docs/GUIDE.md`.
 

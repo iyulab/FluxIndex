@@ -1,3 +1,4 @@
+using FluxIndex.Storage.Shared;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Services.Base;
 using FluxIndex.Core.Application.Utilities;
@@ -636,6 +637,10 @@ public class SQLiteVectorStore : VectorStoreBase, IDisposable
     }
 
     /// <inheritdoc />
+    /// <inheritdoc />
+    public override IAsyncEnumerable<string> GetDocumentIdsAsync(CancellationToken cancellationToken = default)
+        => DocumentIdPages.ReadAsync(ct => OpenActiveAsync(ct), context => context.Vectors.Select(v => v.DocumentId), cancellationToken);
+
     public override async Task<int> GetDistinctDocumentCountAsync(CancellationToken cancellationToken = default)
     {
         await using var context = await OpenActiveAsync(cancellationToken);

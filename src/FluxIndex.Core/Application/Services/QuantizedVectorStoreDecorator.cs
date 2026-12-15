@@ -243,6 +243,10 @@ public partial class QuantizedVectorStoreDecorator : IQuantizedVectorStore
     public Task<int> GetDistinctDocumentCountAsync(CancellationToken cancellationToken = default)
         => _innerStore.GetDistinctDocumentCountAsync(cancellationToken);
 
+    /// <inheritdoc />
+    public IAsyncEnumerable<string> GetDocumentIdsAsync(CancellationToken cancellationToken = default)
+        => _innerStore.GetDocumentIdsAsync(cancellationToken);
+
     public Task<bool> HasVectorsForDocumentAsync(string documentId, CancellationToken cancellationToken = default)
         => _innerStore.HasVectorsForDocumentAsync(documentId, cancellationToken);
 

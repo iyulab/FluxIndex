@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Services.Base;
@@ -1204,6 +1205,22 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
 
     public async Task<int> GetDistinctDocumentCountAsync(CancellationToken cancellationToken = default)
     {
+        return (await ReadDocumentIdsAsync(cancellationToken)).Count;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>The whole collection is scrolled (document ids only) before the first id is returned.</remarks>
+    public async IAsyncEnumerable<string> GetDocumentIdsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        foreach (var documentId in await ReadDocumentIdsAsync(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return documentId;
+        }
+    }
+
+    private async Task<HashSet<string>> ReadDocumentIdsAsync(CancellationToken cancellationToken)
+    {
         await EnsureCollectionAsync(cancellationToken);
 
         var points = await ScrollAllAsync(
@@ -1215,7 +1232,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
             new WithVectorsSelector { Enable = false },
             cancellationToken);
 
-        var documentIds = new HashSet<string>();
+        var documentIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var point in points)
         {
             var docId = GetPayloadString(point.Payload, "document_id");
@@ -1223,7 +1240,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
                 documentIds.Add(docId);
         }
 
-        return documentIds.Count;
+        return documentIds;
     }
 
     /// <summary>

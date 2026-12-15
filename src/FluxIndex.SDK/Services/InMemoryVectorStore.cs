@@ -404,6 +404,25 @@ public class InMemoryVectorStore : VectorStoreBase, IPersistableStore, IDisposab
         }
     }
 
+    /// <inheritdoc />
+    public override async IAsyncEnumerable<string> GetDocumentIdsAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        string[] documentIds;
+        lock (_indexLock)
+        {
+            documentIds = [.. _documentChunks.Keys];
+        }
+
+        foreach (var documentId in documentIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return documentId;
+        }
+
+        await Task.CompletedTask;
+    }
+
     protected override async Task ClearCoreAsync(CancellationToken cancellationToken)
     {
         lock (_indexLock)

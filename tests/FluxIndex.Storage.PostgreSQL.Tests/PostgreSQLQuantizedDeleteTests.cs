@@ -76,6 +76,15 @@ public sealed class PostgreSQLQuantizedDeleteTests : IAsyncLifetime
     public async ValueTask DisposeAsync() => await _container.DisposeAsync();
 
     [Fact]
+    public async Task GetDocumentIdsAsync_ListsEachDocumentOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.StoreBatchAsync([Chunk("doc-a", "doc-a#0", 0), Chunk("doc-a", "doc-a#1", 1), Chunk("doc-b", "doc-b#0", 2)], ct);
+
+        (await _store.GetDocumentIdsAsync(ct).ToListAsync(ct)).Should().BeEquivalentTo(["doc-a", "doc-b"]);
+    }
+
+    [Fact]
     public async Task DeleteByDocumentIdAsync_NonUuidChunkIds_RemovesTheQuantizedEmbeddings()
     {
         var ct = TestContext.Current.CancellationToken;

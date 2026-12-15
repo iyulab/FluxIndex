@@ -389,4 +389,37 @@ public abstract class VectorStoreChunkIdentityContractSuite
         await store.DeleteByDocumentIdAsync("doc-b", ct);
         Assert.Equal(1, await store.GetDistinctDocumentCountAsync(ct));
     }
+
+    [Fact]
+    public async Task GetDocumentIdsAsync_ListsEachDocumentOnce_AndAllowsDeletingOnTheWay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = await CreateStoreAsync();
+        Assert.Empty(await store.GetDocumentIdsAsync(ct).ToListAsync(ct));
+
+        // More documents than one page of a relational store (1,000), with ids a linguistic collation orders unlike bytes do.
+        string[] prefixes = ["a-", "B_", "a/", "\uAC00 "];
+        var documentIds = Enumerable.Range(0, 1_050).Select(i => prefixes[i % prefixes.Length] + i).ToList();
+        var chunks = documentIds.Select((documentId, i) => ChunkOf(documentId, "list-" + i, i)).ToList();
+        chunks.Add(ChunkOf(documentIds[0], "list-second", 1));
+        await store.StoreBatchAsync(chunks, ct);
+
+        var listed = new List<string>();
+        await foreach (var documentId in store.GetDocumentIdsAsync(ct))
+        {
+            listed.Add(documentId);
+            if (listed.Count % 100 == 0)
+                Assert.True(await store.DeleteByDocumentIdAsync(documentId, ct));
+        }
+
+        Assert.Equal(documentIds.Order(StringComparer.Ordinal), listed.Order(StringComparer.Ordinal));
+        Assert.Equal(1_040, await store.GetDocumentIdsAsync(ct).CountAsync(ct));
+
+        DocumentChunk ChunkOf(string documentId, string id, int axis)
+        {
+            var chunk = CreateChunk(id, "text of " + id, axis);
+            chunk.DocumentId = documentId;
+            return chunk;
+        }
+    }
 }
