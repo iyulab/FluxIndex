@@ -198,8 +198,9 @@ public class KeywordSearchStoreOptions
     /// Leaving it null keeps each backend on its previous rule; setting it decides for both.
     /// </para>
     /// <para>
-    /// Opting out delays the DDL rather than preventing it — the backends still create their tables
-    /// lazily on first use. Same caveat as the vector store's flag.
+    /// On PostgreSQL opting out is total: nothing is created, and using the index without its tables throws
+    /// <see cref="FluxIndex.Core.Domain.Exceptions.KeywordIndexUnavailableException"/>. On SQLite, whose file belongs to
+    /// the process, it only delays the DDL to the first use.
     /// </para>
     /// </remarks>
     public bool? EnableAutoMigration { get; set; }

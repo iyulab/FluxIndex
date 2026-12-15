@@ -1,5 +1,6 @@
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Services.KeywordSearch;
+using FluxIndex.Core.Domain.Exceptions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -19,11 +20,16 @@ namespace FluxIndex.Storage.PostgreSQL.KeywordSearch;
 /// parameter in place of an inlined id list.
 /// </para>
 /// </summary>
-public sealed class PostgresKeywordSearchService : RelationalKeywordSearchService
+public sealed partial class PostgresKeywordSearchService : RelationalKeywordSearchService
 {
     private readonly string _connectionString;
+    private readonly bool _autoMigrate;
+    private bool _schemaGapsWarned;
 
-    /// <summary>Creates the service from the configured PostgreSQL options.</summary>
+    /// <summary>
+    /// Creates the service from the configured PostgreSQL options. With <see cref="PostgreSQLOptions.AutoMigrate"/> off
+    /// it creates and alters nothing.
+    /// </summary>
     public PostgresKeywordSearchService(
         IOptions<PostgreSQLOptions> options,
         ILogger<PostgresKeywordSearchService> logger,
@@ -38,20 +44,31 @@ public sealed class PostgresKeywordSearchService : RelationalKeywordSearchServic
         {
             CommandTimeout = options.Value.CommandTimeout,
         }.ConnectionString;
+        _autoMigrate = options.Value.AutoMigrate;
     }
 
     /// <summary>
     /// Creates the service against an explicit connection string. Its <c>Command Timeout</c> (Npgsql default 30 s)
     /// applies to every statement, including document-frequency maintenance during a rebuild.
     /// </summary>
+    /// <param name="connectionString">The database holding the keyword index.</param>
+    /// <param name="logger">The logger.</param>
+    /// <param name="analyzer">The text analyzer; the default one when null.</param>
+    /// <param name="fields">The metadata keys scored as fields.</param>
+    /// <param name="autoMigrate">
+    /// Whether the service may create or alter its relations. When false the schema belongs to someone else: a missing
+    /// table is a <see cref="KeywordIndexUnavailableException"/>, and the role needs no DDL privilege.
+    /// </param>
     public PostgresKeywordSearchService(
         string connectionString,
         ILogger<PostgresKeywordSearchService> logger,
         ITextAnalyzer? analyzer = null,
-        KeywordFieldOptions? fields = null)
+        KeywordFieldOptions? fields = null,
+        bool autoMigrate = true)
         : base(logger, analyzer, fields)
     {
         _connectionString = connectionString ?? throw new ArgumentNullException(nameof(connectionString));
+        _autoMigrate = autoMigrate;
     }
 
     /// <inheritdoc />
@@ -307,10 +324,126 @@ public sealed class PostgresKeywordSearchService : RelationalKeywordSearchServic
     /// </summary>
     protected override string? CompactSql => null;
 
+    /// <summary>The columns <see cref="SchemaDdl"/> creates, as <c>table.column</c>.</summary>
+    internal static IReadOnlyList<string> SchemaColumns { get; } =
+    [
+        "bm25_terms.id", "bm25_terms.term", "bm25_terms.document_frequency",
+        "bm25_postings.term_id", "bm25_postings.chunk_id", "bm25_postings.term_frequency", "bm25_postings.document_length",
+        "bm25_field_postings.term_id", "bm25_field_postings.chunk_id", "bm25_field_postings.field",
+        "bm25_field_postings.term_frequency", "bm25_field_postings.field_length", "bm25_field_postings.document_length",
+        "bm25_chunks.chunk_id", "bm25_chunks.document_id", "bm25_chunks.chunk_index", "bm25_chunks.content",
+        "bm25_chunks.token_count", "bm25_chunks.metadata",
+        "bm25_chunk_metadata.chunk_id", "bm25_chunk_metadata.meta_key", "bm25_chunk_metadata.meta_value",
+        "bm25_statistics.key", "bm25_statistics.value",
+    ];
+
+    /// <summary>The indexes <see cref="SchemaDdl"/> creates beside the primary and unique keys.</summary>
+    internal static IReadOnlyList<string> SchemaIndexes { get; } =
+    [
+        "idx_bm25_chunk_metadata_lookup", "idx_bm25_postings_chunk", "idx_bm25_field_postings_chunk", "idx_bm25_chunks_document",
+    ];
+
     /// <inheritdoc />
-    /// <remarks>Under <see cref="PostgresSchemaLock"/>: keyword indexes started at the same moment take turns.</remarks>
-    protected override Task ExecuteSchemaDdlAsync(DbConnection connection, CancellationToken cancellationToken) =>
-        PostgresSchemaLock.RunAsync(connection, () => base.ExecuteSchemaDdlAsync(connection, cancellationToken), cancellationToken);
+    /// <remarks>
+    /// The catalogue is read first and nothing is executed when the schema is complete. "If not exists" is not a no-op
+    /// for privileges: PostgreSQL checks CREATE on the schema (and ownership of the table, for an index) before it looks
+    /// whether the relation is there, so a role that may only read and write rows failed on a finished schema. What has
+    /// to run runs under <see cref="PostgresSchemaLock"/>: keyword indexes started at the same moment take turns.
+    /// </remarks>
+    protected override async Task ExecuteSchemaDdlAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        var (missing, outdated) = await ReadSchemaGapsAsync(connection, cancellationToken).ConfigureAwait(false);
+        if (missing.Count == 0 && outdated.Count == 0)
+            return;
+
+        if (_autoMigrate)
+        {
+            await PostgresSchemaLock.RunAsync(
+                connection, () => base.ExecuteSchemaDdlAsync(connection, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (missing.Count > 0)
+        {
+            throw new KeywordIndexUnavailableException(
+                $"The PostgreSQL keyword index schema is incomplete and automatic migration is off, so nothing was created. Missing: {string.Join(", ", missing)}. " +
+                "Provision it with the role that owns the schema (the same registration with automatic migration on creates it), " +
+                "or check that the tables are on this role's search_path.");
+        }
+
+        // Every statement works without these; they only cost time.
+        if (!_schemaGapsWarned)
+        {
+            _schemaGapsWarned = true;
+            LogSchemaOutdated(Logger, string.Join(", ", outdated));
+        }
+    }
+
+    /// <summary>
+    /// What <see cref="SchemaDdl"/> would change: <c>Missing</c> relations and columns, without which statements fail, and
+    /// <c>Outdated</c> parts (indexes, the term collation) that only cost time.
+    /// </summary>
+    /// <remarks>
+    /// While this service may create the schema it looks in <c>current_schema()</c>, where the DDL would create it: an
+    /// index another application keeps further down the search path is not this one's. When it may not, the tables its
+    /// statements resolve to are the ones that count, wherever the search path finds them.
+    /// </remarks>
+    private async Task<(List<string> Missing, List<string> Outdated)> ReadSchemaGapsAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH scope AS (
+                SELECT CASE WHEN @createHere THEN quote_ident(current_schema()) || '.' ELSE '' END AS prefix
+            ), columns AS (
+                SELECT c AS name, to_regclass(prefix || split_part(c, '.', 1)) AS relation, split_part(c, '.', 2) AS attribute, position
+                FROM scope, unnest(@columns) WITH ORDINALITY AS u(c, position)
+            )
+            SELECT * FROM (
+                SELECT true AS required, CASE WHEN relation IS NULL THEN split_part(name, '.', 1) ELSE name END AS name, min(position) AS position
+                FROM columns
+                WHERE relation IS NULL
+                   OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = relation AND attname = attribute AND NOT attisdropped)
+                GROUP BY 1, 2
+                UNION ALL
+                SELECT false, i, 1000 + position
+                FROM scope, unnest(@indexes) WITH ORDINALITY AS u(i, position)
+                WHERE to_regclass(prefix || i) IS NULL
+                UNION ALL
+                SELECT false, 'bm25_terms.term COLLATE "C"', 2000
+                FROM columns JOIN pg_attribute ON attrelid = relation AND attname = attribute
+                WHERE name = 'bm25_terms.term' AND attcollation <> 'pg_catalog."C"'::regcollation
+                UNION ALL
+                SELECT false, 'idx_bm25_terms_term (redundant, to be dropped)', 2001
+                FROM scope
+                WHERE to_regclass(prefix || 'idx_bm25_terms_term') IS NOT NULL
+            ) AS gaps
+            ORDER BY position
+            """;
+        AddParameter(command, "@createHere", _autoMigrate);
+        AddParameter(command, "@columns", SchemaColumns.ToArray());
+        AddParameter(command, "@indexes", SchemaIndexes.ToArray());
+
+        var missing = new List<string>();
+        var outdated = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            (reader.GetBoolean(0) ? missing : outdated).Add(reader.GetString(1));
+
+        return (missing, outdated);
+    }
+
+    /// <summary>
+    /// A missing privilege, relation, column or schema, and a write on a read-only server: refused the same way until
+    /// somebody changes the database.
+    /// </summary>
+    protected override bool IsAccessFailure(DbException exception) => exception is PostgresException
+    {
+        SqlState: PostgresErrorCodes.InsufficientPrivilege or PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn
+            or PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.ReadOnlySqlTransaction,
+    };
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL keyword index works but its schema is behind this release and automatic migration is off: {Outdated}")]
+    private static partial void LogSchemaOutdated(ILogger logger, string outdated);
 
     /// <summary>
     /// PostgreSQL has a real array type, so the ids travel as one parameter. The statement stays a

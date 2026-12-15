@@ -1,5 +1,6 @@
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Utilities;
+using FluxIndex.Core.Domain.Exceptions;
 using FluxIndex.Core.Domain.Entities;
 using Microsoft.Extensions.Logging;
 using System.Data;
@@ -254,11 +255,13 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
     #region Initialization
 
     /// <summary>
-    /// Creates the keyword index schema if it is not there yet. Every operation does this lazily;
+    /// Creates the keyword index schema if it is not there yet - or, where the backend is told the schema is managed
+    /// elsewhere, checks that it is there. Every operation does this lazily;
     /// calling it up front is what lets Build() offer the same contract as every other component —
     /// once it returns, the tables exist. A rebuild the index needs (a different analyzer or field set) is started in
     /// the background and not waited for; see <see cref="WaitForMaintenanceAsync"/>.
     /// </summary>
+    /// <exception cref="KeywordIndexUnavailableException">The schema is missing and may not be created, or the role lacks a privilege.</exception>
     public Task EnsureSchemaAsync(CancellationToken cancellationToken = default)
         => EnsureInitializedAsync(cancellationToken);
 
@@ -313,6 +316,10 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
 
             _initialized = true;
             LogServiceInitialized(Logger, BackendName);
+        }
+        catch (DbException ex) when (IsAccessFailure(ex))
+        {
+            throw Unavailable(ex);
         }
         finally
         {
@@ -872,8 +879,21 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                     LogTermRowRemovedRetry(Logger, attempt);
                 await Task.Delay(ConcurrencyRetryDelay(attempt), cancellationToken).ConfigureAwait(false);
             }
+            catch (DbException ex) when (IsAccessFailure(ex))
+            {
+                throw Unavailable(ex);
+            }
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> says the database will refuse this operation until someone changes the schema
+    /// or the role's privileges. It is reported as <see cref="KeywordIndexUnavailableException"/>.
+    /// </summary>
+    protected virtual bool IsAccessFailure(DbException exception) => false;
+
+    private KeywordIndexUnavailableException Unavailable(DbException exception) =>
+        new($"The {BackendName} keyword index cannot be used: {exception.Message}", exception);
 
     /// <summary>
     /// The terms of each configured field for a chunk: the field's metadata value(s), projected to

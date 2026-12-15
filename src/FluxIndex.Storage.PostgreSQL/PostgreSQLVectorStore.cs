@@ -54,6 +54,10 @@ public partial class PostgreSQLVectorStore : VectorStoreBase
 
     private const string IdentityTable = "fluxindex_vector_identity";
 
+    /// <summary>Creates the identity table; run under <see cref="PostgresSchemaLock"/>.</summary>
+    internal const string CreateIdentityTableSql =
+        "CREATE TABLE IF NOT EXISTS fluxindex_vector_identity (store_key text PRIMARY KEY, identity_record text NOT NULL)";
+
     /// <summary>
     /// Transaction-level advisory lock that orders writes against a switch (an arbitrary constant: the ASCII of "FluxSpc\0").
     /// Every write holds it shared and the flip holds it exclusively, so a write commits either before the flip (and the
@@ -140,7 +144,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase
                 await PostgresSchemaLock.RunAsync(
                     context.Database.GetDbConnection(),
                     () => context.Database.ExecuteSqlRawAsync(
-                        "CREATE TABLE IF NOT EXISTS fluxindex_vector_identity (store_key text PRIMARY KEY, identity_record text NOT NULL)",
+                        CreateIdentityTableSql,
                         cancellationToken),
                     cancellationToken);
             }

@@ -1,6 +1,7 @@
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Domain.ValueObjects;
 using FluxIndex.Core.Application.Models;
+using FluxIndex.Core.Domain.Exceptions;
 using FluxIndex.Core.Domain.Entities;
 using FluxIndex.Core.Domain.Models;
 using DocumentChunkEntity = FluxIndex.Core.Domain.Entities.DocumentChunk;
@@ -1282,7 +1283,17 @@ public partial class Indexer
         LogDeletingChunk(_logger, chunkId);
 
         if (HasKeywordIndex)
-            await _keywordSearchService!.DeleteChunkAsync(chunkId, cancellationToken);
+        {
+            try
+            {
+                await _keywordSearchService!.DeleteChunkAsync(chunkId, cancellationToken);
+            }
+            catch (KeywordIndexUnavailableException ex) when (!MaintainsKeywordIndex)
+            {
+                // Keyword indexing is off and the database has no usable index: the chunk was never in it.
+                LogKeywordIndexChunkDeleteFailed(_logger, ex, chunkId);
+            }
+        }
 
         var deleted = await VectorStore.DeleteAsync(chunkId, cancellationToken);
         // The chunk's document id is not known here, so no single cached document can be dropped; the generation
@@ -1598,7 +1609,8 @@ public partial class Indexer
             await _keywordSearchService!.ReplaceDocumentsAsync(documentIds, chunks, cancellationToken);
             LogKeywordIndexUpdated(_logger, chunks.Count);
         }
-        catch (Exception ex) when ((ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested) && (!IsKeywordOnly))
+        catch (Exception ex) when ((ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            && !IsKeywordOnly && ex is not KeywordIndexUnavailableException)
         {
             // Same policy as IndexKeywordAsync: with vectors the keyword leg is a best effort.
             LogKeywordIndexUpdateFailed(_logger, ex, chunks.Count);
@@ -1632,10 +1644,12 @@ public partial class Indexer
             await _keywordSearchService!.IndexChunksAsync(chunks, cancellationToken);
             LogKeywordIndexUpdated(_logger, chunks.Count);
         }
-        catch (Exception ex) when ((ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested) && (!IsKeywordOnly))
+        catch (Exception ex) when ((ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            && !IsKeywordOnly && ex is not KeywordIndexUnavailableException)
         {
             // With vectors the chunk is already searchable through the vector store; the keyword leg is a best effort.
             // Keyword-only, this index is the document's only way to be found, so its failure is the caller's to see.
+            // So is an index no retry can write to: every document would lose its keyword leg with only a log line to say so.
             LogKeywordIndexUpdateFailed(_logger, ex, chunks.Count);
         }
     }
@@ -1657,7 +1671,8 @@ public partial class Indexer
         {
             await _keywordSearchService!.DeleteByDocumentIdAsync(documentId, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when ((ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            && !(MaintainsKeywordIndex && ex is KeywordIndexUnavailableException))
         {
             LogKeywordIndexDeleteFailed(_logger, ex, documentId);
         }
@@ -2215,6 +2230,9 @@ public partial class Indexer
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to remove document {DocumentId} from the keyword index; stale postings may still match queries")]
     private static partial void LogKeywordIndexDeleteFailed(ILogger logger, Exception exception, string documentId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Keyword index is unavailable, so chunk {ChunkId} was not looked up in it for deletion")]
+    private static partial void LogKeywordIndexChunkDeleteFailed(ILogger logger, Exception exception, string chunkId);
 
     #endregion
 }

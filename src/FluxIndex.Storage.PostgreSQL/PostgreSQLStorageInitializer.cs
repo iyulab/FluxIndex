@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using FluxIndex.SDK;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,6 +45,10 @@ internal sealed class PostgreSQLStorageInitializer : IStorageInitializer
         RelationalSchemaProvisioner.EnsureVectorExtension(context);
 
         RelationalSchemaProvisioner.ProvisionTables(context);
+
+        // Part of the schema like the rest: the role that provisions it is not always the one that writes, and the writing
+        // role may not be allowed to create the table when its first write needs it.
+        EnsureIdentityTable(context);
         EnsureVectorSizeMatches(postgresOptions.ConnectionString, postgresOptions.EmbeddingDimensions);
         TotalChunksBackfill.Run(context, "vectors");
     }
@@ -72,6 +77,16 @@ internal sealed class PostgreSQLStorageInitializer : IStorageInitializer
                 $"but EmbeddingDimensions is {configuredDimensions}. Configure {stored} to keep this index; to move it to the new " +
                 "embedding model, start with the model it was built with and call Indexer.SwitchEmbeddingAsync with the new " +
                 "model's embedding service. The existing vectors cannot be compared with the new ones.");
+    }
+
+    private static void EnsureIdentityTable(FluxIndexDbContext context)
+    {
+        if (context.Database.SqlQuery<bool>($"SELECT to_regclass('fluxindex_vector_identity') IS NOT NULL AS \"Value\"").Single())
+            return;
+
+        PostgresSchemaLock.Run(
+            context.Database.GetDbConnection(),
+            () => context.Database.ExecuteSqlRaw(PostgreSQLVectorStore.CreateIdentityTableSql));
     }
 
     /// <summary>The active embedding space's table: the switch pointer in the identity table, else <c>vectors</c>.</summary>

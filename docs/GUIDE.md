@@ -141,9 +141,23 @@ PostgreSQL vector store took a separate `enableAutoMigration` parameter and the 
 not read the option at all — `GraphStore.AutoMigrate = false` on SQLite provisioned the schema anyway. Before 0.72.0
 `AddPostgresEntityGraph` provisioned nothing whatever `AutoMigrate` said; `EnsureEntityGraphSchemaAsync` was the only way.)
 
-`EnableAutoMigration` covers the keyword index as well, since it lives in the vector store's database.
-Note that opting out stops `Build()` from provisioning it but the keyword service still creates its
-tables lazily on first use — the flag delays that DDL rather than preventing it.
+`EnableAutoMigration` covers the keyword index as well, since it lives in the vector store's database
+(`Options.KeywordSearch.EnableAutoMigration` overrides it for the keyword index alone). On PostgreSQL the
+opt-out is total: no FluxIndex component creates or alters anything, so the application can connect with a
+role that only reads and writes rows:
+
+1. The role that owns the schema runs the same configuration once with migration on — `Build()` creates
+   every table, including `fluxindex_vector_identity`.
+2. Grant the application role `USAGE` on the schema and `SELECT, INSERT, UPDATE, DELETE` on the tables
+   (`SELECT` is enough for a process that only searches).
+3. The application runs with migration off. If the keyword tables are missing, or the role lacks a
+   privilege, searching and indexing throw `KeywordIndexUnavailableException`, which names what is missing.
+   A missing index is a warning in the log: searches still work, only slower.
+
+Run step 1 again after upgrading FluxIndex. A process that never uses the keyword index can turn it off with
+`WithIndexerOptions(o => o.IndexKeyword = false)`.
+
+On SQLite the keyword service still creates its tables on first use; the flag only delays that.
 
 ## The keyword (BM25) index
 

@@ -5,6 +5,19 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Added
+- **`KeywordIndexUnavailableException`**: the keyword index cannot be used until someone changes the database (missing tables while automatic migration is off, or a privilege the role lacks). The message names what is missing.
+- **The PostgreSQL schema can be built by one role and used by another that only reads and writes rows.** `PostgresKeywordSearchService` takes `autoMigrate` (the options constructor reads `PostgreSQLOptions.AutoMigrate`), and provisioning also creates the `fluxindex_vector_identity` table. See "Opt out per component" in `docs/GUIDE.md`.
+
+### Changed
+- **Breaking: with automatic migration off, the PostgreSQL keyword index creates nothing.** It used to create its tables on first use regardless of the switch. Searching or indexing without the tables now throws `KeywordIndexUnavailableException`. **Migration**: run the same configuration once with migration on, under the role that owns the schema; or set `Options.KeywordSearch.EnableAutoMigration = true` (`autoMigrate: true` on `AddPostgreSQLKeywordSearch`) to let the service create them; or turn the keyword index off with `IndexerOptions.IndexKeyword = false`.
+- **Breaking by observation: indexing throws `KeywordIndexUnavailableException` when the PostgreSQL keyword index refuses the write for good** (missing privilege, table or column, read-only server), instead of logging it and returning with the document missing from the keyword leg. Other keyword failures are still logged while the vector leg carries on. **Migration**: grant the privilege or provision the schema; indexing the document again is safe.
+
+### Fixed
+- **Keyword search on PostgreSQL works for a role without DDL privileges.** The schema script ran on the first use of every process, and PostgreSQL checks the CREATE privilege before "if not exists", so a complete schema still failed with `42501: permission denied for schema public`. The schema is now read first and the script runs only when something is missing.
+
 ## [0.112.0] - 2026-12-15
 
 ### Added

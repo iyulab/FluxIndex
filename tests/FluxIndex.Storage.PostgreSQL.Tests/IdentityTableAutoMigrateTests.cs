@@ -100,7 +100,9 @@ public sealed class IdentityTableAutoMigrateTests : IAsyncLifetime
         var connectionString = new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = $"db_{name}" }.ConnectionString;
         await using var provisioner = Provider(connectionString, autoMigrate: true);
         new PostgreSQLStorageInitializer().InitializeSync(provisioner);
-        (await RegClassAsync(connectionString, IdentityTable, ct)).Should().BeNull("provisioning does not create the identity table");
+        (await RegClassAsync(connectionString, IdentityTable, ct)).Should().NotBeNull("the table is provisioned with the rest of the schema");
+        // As a schema provisioned by an earlier release, or by an external tool that does not know the table.
+        await ExecuteAsync(connectionString, "DROP TABLE fluxindex_vector_identity", ct);
         return connectionString;
     }
 

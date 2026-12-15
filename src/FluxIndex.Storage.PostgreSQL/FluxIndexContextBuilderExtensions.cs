@@ -167,10 +167,6 @@ public static class FluxIndexContextBuilderExtensions
     /// the same service (LAYERING section 4). The SDK registers its in-memory BM25 fallback with
     /// TryAdd precisely so this concrete registration wins, and the singleton lifetime is what lets
     /// the indexer and the retriever share one instance.
-    ///
-    /// NOTE: the service still creates its tables lazily on first use, so opting out of migration
-    /// delays the DDL rather than preventing it. Same behavior as the SQLite backend; making the
-    /// opt-out total is a contract change for both, tracked as a proposal.
     /// </remarks>
     private static void RegisterPostgresKeywordSearch(
         IServiceCollection services,

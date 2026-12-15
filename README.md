@@ -34,7 +34,7 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   (`EmbeddingGeneratorServiceOptions.Dimensions`), throws. The store is bound to the identity on each use: Qdrant refuses
   a model switched under its index, across restarts too (it records the identity in the collection metadata;
   `EmbeddingModelMismatchException` — re-index, or use `ModelFingerprint` collection naming), sqlite-vec gives a new model its own table; the PostgreSQL and plain SQLite stores record the identity in a
-  `fluxindex_vector_identity` table and refuse another model from any later scope or process (the PostgreSQL store creates that table on first use only while `AutoMigrate` is on; with it off the identity is not recorded until the table is provisioned with the rest of the schema: `store_key text primary key, identity_record text not null`). Ask a store which identity
+  `fluxindex_vector_identity` table and refuse another model from any later scope or process (on PostgreSQL the table is provisioned with the rest of the schema while `AutoMigrate` is on; with it off nothing is created, and the identity is not recorded until the table exists: `store_key text primary key, identity_record text not null`). Ask a store which identity
   its vectors were written with — `await vectorStore.GetRecordedIdentityAsync()` (provider, model, dimension, revision;
   null when nothing is recorded) — and compare it with your embedding service's `GetIdentity()` to tell whether the index
   was built with the configured model. sqlite-vec records the identity of its latest write until a database is switched
@@ -463,7 +463,7 @@ Consumers that resolve `IKeywordSearchService` from their own container — pipe
 FluxIndex rather than inside `FluxIndexContext` — can register the leg directly:
 
 ```csharp
-services.AddPostgreSQLKeywordSearch(connectionString);   // autoMigrate: true by default
+services.AddPostgreSQLKeywordSearch(connectionString);   // autoMigrate: true by default; false = creates nothing, needs no DDL privilege
 services.AddSQLiteKeywordSearch();                        // in the registered SQLite vector store's database
 services.AddSQLiteKeywordSearch("Data Source=keyword.db"); // or in a database of its own
 ```

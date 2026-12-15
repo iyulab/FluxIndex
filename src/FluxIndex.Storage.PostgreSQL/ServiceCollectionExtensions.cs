@@ -196,9 +196,10 @@ public static class ServiceCollectionExtensions
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">PostgreSQL connection string for the keyword index.</param>
     /// <param name="autoMigrate">
-    /// When true (default) the keyword schema is provisioned during startup initialization. The
-    /// service still creates its tables lazily on first use, so opting out delays the DDL rather
-    /// than preventing it.
+    /// When true (default) the keyword schema is provisioned during startup initialization, and whatever is missing
+    /// later is created on first use. When false the schema is managed elsewhere: nothing is created or altered, the
+    /// role needs only to read and write rows, and using the index without its tables throws
+    /// <see cref="FluxIndex.Core.Domain.Exceptions.KeywordIndexUnavailableException"/>.
     /// </param>
     /// <returns>The service collection.</returns>
     public static IServiceCollection AddPostgreSQLKeywordSearch(
@@ -213,7 +214,8 @@ public static class ServiceCollectionExtensions
             connectionString,
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<KeywordSearch.PostgresKeywordSearchService>>(),
             sp.GetService<FluxIndex.Core.Application.Interfaces.ITextAnalyzer>(),
-            sp.GetService<FluxIndex.Core.Application.Services.KeywordSearch.KeywordFieldOptions>()));
+            sp.GetService<FluxIndex.Core.Application.Services.KeywordSearch.KeywordFieldOptions>(),
+            autoMigrate));
         services.AddSingleton<IKeywordSearchService>(sp =>
             sp.GetRequiredService<KeywordSearch.PostgresKeywordSearchService>());
 
