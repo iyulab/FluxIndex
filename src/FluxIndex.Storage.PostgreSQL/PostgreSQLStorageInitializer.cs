@@ -37,9 +37,8 @@ internal sealed class PostgreSQLStorageInitializer : IStorageInitializer
         // and installing it requires the database to exist first.
         RelationalSchemaProvisioner.EnsureDatabase(context);
 
-        // CREATE EXTENSION IF NOT EXISTS is a privilege-free no-op when the extension is already
-        // installed (the managed-PostgreSQL case); it only needs CREATE privilege when the extension
-        // is absent — the one scenario where a caller should opt out via EnableAutoMigration. The helper
+        // An installed extension needs no privilege (the managed-PostgreSQL case): the helper looks first. Only an
+        // absent one does — the one scenario where a caller should opt out via EnableAutoMigration. It
         // also reloads the data source's type catalogue, which EnsureDatabase above cached before the
         // type existed.
         RelationalSchemaProvisioner.EnsureVectorExtension(context);

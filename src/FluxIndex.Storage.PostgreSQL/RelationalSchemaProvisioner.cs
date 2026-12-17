@@ -127,12 +127,36 @@ internal static class RelationalSchemaProvisioner
     /// <summary>
     /// Creates the model's relations on the connection that holds the schema lock. <c>IRelationalDatabaseCreator.CreateTables()</c>
     /// runs the same statements but opens the connection itself to reload the types, and refuses one that is open. Sent as
-    /// one command, the script is one implicit transaction: a failure leaves no partial schema.
+    /// one command, the script is one implicit transaction: a failure leaves no partial schema. An installed extension is
+    /// left out of it (see <see cref="EnsureVectorExtension"/>).
     /// </summary>
     private static void CreateTables(DbContext context)
     {
-        ExecuteNonQuery(context, context.Database.GenerateCreateScript());
+        var model = context.GetService<IDesignTimeModel>().Model;
+        var operations = context.GetService<IMigrationsModelDiffer>().GetDifferences(null, model.GetRelationalModel());
+        WithOpenConnection(context, connection =>
+        {
+            if (!VectorExtensionIsInstalled(connection, context.Database.CurrentTransaction?.GetDbTransaction()))
+                return;
+
+            foreach (var operation in operations.OfType<AlterDatabaseOperation>())
+                operation.RemoveAnnotation(VectorExtensionAnnotation);
+        });
+
+        var commands = context.GetService<IMigrationsSqlGenerator>().Generate(operations, model);
+        ExecuteNonQuery(context, string.Join(Environment.NewLine, commands.Select(command => command.CommandText)));
         WithOpenConnection(context, connection => ((Npgsql.NpgsqlConnection)connection).ReloadTypes());
+    }
+
+    // The annotation HasPostgresExtension("vector") leaves on the model.
+    private const string VectorExtensionAnnotation = "Npgsql:PostgresExtension:vector";
+
+    private static bool VectorExtensionIsInstalled(DbConnection connection, DbTransaction? transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')";
+        command.Transaction = transaction;
+        return command.ExecuteScalar() is true;
     }
 
     /// <summary>
@@ -431,6 +455,10 @@ internal static class RelationalSchemaProvisioner
     /// opened before the extension existed fails every write of a <c>Pgvector.Vector</c> with "Cannot resolve
     /// 'vector' to a fully qualified datatype name". Only a fresh database hits it: where the extension is already
     /// installed, the catalogue had it from the start.
+    /// <para>
+    /// The statement is sent only when the extension is absent: some managed servers (Azure Database for PostgreSQL) refuse
+    /// <c>CREATE EXTENSION</c> for a role outside their administrators before they look at <c>IF NOT EXISTS</c>.
+    /// </para>
     /// </summary>
     internal static void EnsureVectorExtension(DbContext context)
     {
@@ -438,6 +466,9 @@ internal static class RelationalSchemaProvisioner
         {
             PostgresSchemaLock.Run(connection, () =>
             {
+                if (VectorExtensionIsInstalled(connection, transaction: null))
+                    return;
+
                 using var command = connection.CreateCommand();
                 command.CommandText = "CREATE EXTENSION IF NOT EXISTS vector";
                 command.ExecuteNonQuery();
