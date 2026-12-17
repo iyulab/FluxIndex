@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.113.0] - 2026-12-17
 
 ### Added
 - **`IVectorStore.GetDocumentIdsAsync`** lists the ids of the documents a store holds, so a host with its own document table can find and delete what a failed delete left in the index. Implemented by every FluxIndex store; a store of your own throws `NotSupportedException` until it implements it.
