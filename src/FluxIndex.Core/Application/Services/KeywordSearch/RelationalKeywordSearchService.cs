@@ -1554,9 +1554,9 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
 
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
+        // The connection goes back before the delete opens its own: holding one while waiting for another deadlocks a small pool.
         var chunkIds = new List<string>();
+        await using (var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
         await using (var selectCmd = connection.CreateCommand())
         {
             var predicate = BuildMetadataPredicate(selectCmd, "c.chunk_id", expanded);
@@ -1703,12 +1703,14 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
 
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
         // The chunk ids come from this index's own table. Reading them from the vector store instead
         // made deletion depend on the vector rows still being there, which they are not once the
-        // caller has already dropped them.
-        var chunkIds = await ReadChunkIdsForDocumentAsync(connection, documentId, cancellationToken).ConfigureAwait(false);
+        // caller has already dropped them. The connection goes back before the delete opens its own.
+        List<string> chunkIds;
+        await using (var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
+        {
+            chunkIds = await ReadChunkIdsForDocumentAsync(connection, documentId, cancellationToken).ConfigureAwait(false);
+        }
 
         if (chunkIds.Count == 0)
             return;

@@ -49,6 +49,41 @@ public sealed class SmallConnectionPoolTests : IAsyncLifetime
         (await CountAsync("SELECT count(*) FROM vectors")).Should().Be(callers);
     }
 
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 16)]
+    public async Task Overlapping_deletes_and_replacements_of_stored_documents_complete(int maxPoolSize, int callers)
+    {
+        using var context = (FluxIndexContext)Build(maxPoolSize);
+        for (var i = 0; i < callers * 2; i++)
+            await context.Indexer.IndexDocumentAsync($"shared words and old{i}", $"doc-{i}", cancellationToken: Ct);
+
+        await Task.WhenAll(Enumerable.Range(0, callers * 2).Select(i => Task.Run(async () =>
+        {
+            if (i % 2 == 0)
+                await context.Indexer.DeleteByDocumentIdAsync($"doc-{i}", Ct);
+            else
+                await context.Indexer.IndexDocumentAsync($"shared words and new{i}", $"doc-{i}", cancellationToken: Ct);
+        }, Ct)));
+
+        (await CountAsync("SELECT count(*) FROM vectors")).Should().Be(callers);
+        (await CountAsync("SELECT count(*) FROM bm25_chunks WHERE content LIKE '%new%'")).Should().Be(callers);
+        (await CountAsync("SELECT count(*) FROM bm25_chunks")).Should().Be(callers);
+    }
+
+    [Fact]
+    public async Task Deleting_by_filter_needs_one_connection()
+    {
+        using var service = Service(ConnectionString(1), new PrefixAnalyzer("a"));
+        var chunk = Chunk("one", "doc-one");
+        chunk.Metadata = new Dictionary<string, object> { ["tenant"] = "t1" };
+        await service.IndexChunksAsync([chunk, Chunk("two", "doc-two")], Ct);
+
+        (await service.DeleteByFilterAsync(new Dictionary<string, object> { ["tenant"] = "t1" }, Ct)).Should().Be(1);
+
+        (await CountAsync("SELECT count(*) FROM bm25_chunks")).Should().Be(1);
+    }
+
     /// <summary>The stores of one context draw from one pool, so the size in the connection string is the context's ceiling.</summary>
     [Fact]
     public async Task Maximum_pool_size_bounds_the_connections_of_the_whole_context()

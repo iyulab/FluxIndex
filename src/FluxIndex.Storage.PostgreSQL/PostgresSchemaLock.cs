@@ -3,7 +3,6 @@ using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Npgsql;
 
 namespace FluxIndex.Storage.PostgreSQL;
 
@@ -39,6 +38,7 @@ internal static class PostgresSchemaLock
     internal const long Key = 0x466C7578_49647800;
 
     private static readonly string LockSql = FormattableString.Invariant($"SELECT pg_advisory_lock({Key})");
+    private const string RollbackSql = "ROLLBACK";
     private static readonly string UnlockSql = FormattableString.Invariant($"SELECT pg_advisory_unlock({Key})");
 
     /// <summary>Runs <paramref name="action"/> while <paramref name="connection"/> holds the lock in its database.</summary>
@@ -62,7 +62,7 @@ internal static class PostgresSchemaLock
                 }
                 catch (Exception ex) when (ex is DbException or InvalidOperationException)
                 {
-                    Discard(connection);
+                    UnlockAfterFailure(connection);
                 }
             }
         }
@@ -96,7 +96,7 @@ internal static class PostgresSchemaLock
                 }
                 catch (Exception ex) when (ex is DbException or InvalidOperationException)
                 {
-                    Discard(connection);
+                    await UnlockAfterFailureAsync(connection).ConfigureAwait(false);
                 }
             }
         }
@@ -107,13 +107,33 @@ internal static class PostgresSchemaLock
         }
     }
 
-    // The unlock is refused when the connection broke (the server has released the lock with the session) or when the block
-    // failed inside the caller's transaction. A pooled session would keep the lock, so it must not go back to the pool:
-    // clearing the pool ends it when the connection closes. The block's own exception is the one the caller sees.
-    private static void Discard(DbConnection connection)
+    // The unlock is refused when the block failed inside the caller's transaction, and a pooled session would keep the lock.
+    // That transaction can only be rolled back, so this does it and unlocks. Where this fails too the connection is broken,
+    // and the server released the lock with the session. The block's own exception is the one the caller sees.
+    private static void UnlockAfterFailure(DbConnection connection)
     {
-        if (connection is NpgsqlConnection npgsql)
-            NpgsqlConnection.ClearPool(npgsql);
+        try
+        {
+            Execute(connection, RollbackSql);
+            Execute(connection, UnlockSql);
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException)
+        {
+            // Nothing is left to release.
+        }
+    }
+
+    private static async Task UnlockAfterFailureAsync(DbConnection connection)
+    {
+        try
+        {
+            await ExecuteAsync(connection, RollbackSql, CancellationToken.None).ConfigureAwait(false);
+            await ExecuteAsync(connection, UnlockSql, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException)
+        {
+            // Nothing is left to release.
+        }
     }
 
     private static void Execute(DbConnection connection, string sql)

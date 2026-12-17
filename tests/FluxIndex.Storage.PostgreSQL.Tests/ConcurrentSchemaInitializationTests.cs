@@ -133,14 +133,17 @@ public sealed class ConcurrentSchemaInitializationTests : IAsyncLifetime
     }
 
     /// <summary>A statement that fails must not leave the lock behind on a pooled connection: the next starter would wait for good.</summary>
-    [Fact]
-    public async Task A_failed_schema_statement_releases_the_lock()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_schema_statement_releases_the_lock(bool fromDataSource)
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var first = new NpgsqlConnection(_container.GetConnectionString());
+        await using var source = NpgsqlDataSource.Create(_container.GetConnectionString());
+        await using var first = fromDataSource ? source.CreateConnection() : new NpgsqlConnection(_container.GetConnectionString());
         await first.OpenAsync(ct);
 
-        // Inside a transaction the failure also refuses the unlock, so the connection itself has to go.
+        // Inside a transaction the failure also refuses the unlock until the transaction is rolled back.
         await using (var transaction = await first.BeginTransactionAsync(ct))
         {
             var fail = () => PostgresSchemaLock.RunAsync(first, async () =>
