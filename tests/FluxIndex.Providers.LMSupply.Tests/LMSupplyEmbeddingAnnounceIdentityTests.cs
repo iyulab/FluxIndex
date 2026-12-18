@@ -18,10 +18,10 @@ public class LMSupplyEmbeddingAnnounceIdentityTests
 {
     [Theory]
     [InlineData("default")]
-    [InlineData("fast")]
+    [InlineData("entry")]
     [InlineData("multilingual-e5-small")]
     [InlineData("intfloat/multilingual-e5-small")]
-    [InlineData("fast:fp16")]
+    [InlineData("entry:fp16")]
     public void ACatalogName_AnnouncesItsDimension(string modelId)
     {
         var (_, dimension) = LMSupplyEmbeddingService.AnnounceIdentity(modelId);

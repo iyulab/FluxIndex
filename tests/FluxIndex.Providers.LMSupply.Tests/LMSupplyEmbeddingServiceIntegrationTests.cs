@@ -10,7 +10,7 @@ namespace FluxIndex.Providers.LMSupply.Tests;
 /// adapter wiring, this proves the adapter actually produces usable embeddings end to end.
 /// </summary>
 /// <remarks>
-/// Downloads the "fast" (multilingual-e5-small, 384-dim) model on first run and caches it locally
+/// Downloads the "entry" (multilingual-e5-small, 384-dim) model on first run and caches it locally
 /// — first run can take a while. Assertions here are deliberately model-agnostic (dimension,
 /// determinism, distinctness) rather than fixed semantic-similarity thresholds, which are brittle
 /// across model/catalog changes.
@@ -82,7 +82,7 @@ public sealed class LMSupplyEmbeddingServiceIntegrationTests
     }
 
     /// <summary>
-    /// "fast" is multilingual-e5-small, which expects <c>query: </c> on a search query and <c>passage: </c> on stored text
+    /// "entry" is multilingual-e5-small, which expects <c>query: </c> on a search query and <c>passage: </c> on stored text
     /// (0.69.0). The same string therefore embeds differently in the two roles, and the identity carries the marker that
     /// keeps these vectors out of a collection written without the prefixes.
     /// </summary>

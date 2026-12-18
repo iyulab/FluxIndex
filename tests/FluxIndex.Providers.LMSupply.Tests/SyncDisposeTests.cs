@@ -17,7 +17,7 @@ public class SyncDisposeTests
     public void Container_WithAllThreeServicesResolved_DisposesSynchronously()
     {
         var services = new ServiceCollection();
-        services.AddLMSupplyEmbedding("fast");
+        services.AddLMSupplyEmbedding("entry");
         services.AddLMSupplyReranker("auto");
         services.AddLMSupplyTextCompletion("default");
         var provider = services.BuildServiceProvider();

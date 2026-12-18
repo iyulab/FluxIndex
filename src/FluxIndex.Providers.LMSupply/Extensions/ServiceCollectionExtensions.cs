@@ -24,7 +24,7 @@ public static class ServiceCollectionExtensions
     /// loaded on first use.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="modelId">LMSupply catalog alias (e.g., "default", "fast", "large") or model ID.</param>
+    /// <param name="modelId">LMSupply catalog alias (e.g., "default", "entry", "multilingual-e5-large") or model ID.</param>
     /// <param name="revision">
     /// Optional pipeline revision — raise it when an upgrade makes this model's vectors
     /// incomparable with what is already indexed, so the collection separates instead of mixing.

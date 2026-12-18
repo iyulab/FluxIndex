@@ -92,7 +92,7 @@ public class FluxIndexContextBuilderTests : IDisposable
         var builder = FluxIndexContext.CreateBuilder()
             .UseSQLite(_testDbPath)
             .AddSQLiteStorage()
-            .ConfigureServices(s => s.AddLMSupplyEmbedding("fast"));
+            .ConfigureServices(s => s.AddLMSupplyEmbedding("entry"));
 
         var context = builder.Build();
         try

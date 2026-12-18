@@ -16,7 +16,7 @@ public sealed class LMSupplyEmbeddingFixture : IAsyncLifetime
     /// </summary>
     public async Task<LMSupplyEmbeddingService> GetServiceAsync()
     {
-        _service ??= await LMSupplyEmbeddingService.CreateAsync("fast");
+        _service ??= await LMSupplyEmbeddingService.CreateAsync("entry");
         return _service;
     }
 

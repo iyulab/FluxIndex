@@ -193,7 +193,7 @@ public class LMSupplyEmbeddingServiceTests : IAsyncDisposable
     }
 
     [Theory]
-    [InlineData("fast", true)]
+    [InlineData("entry", true)]
     [InlineData("default", false)]
     [InlineData("someone/not-in-the-catalog", null)]
     public void AnnouncePrefixes_ReadsTheCatalog_AndKnowsNothingOfOtherModels(string modelId, bool? expected)
@@ -204,7 +204,7 @@ public class LMSupplyEmbeddingServiceTests : IAsyncDisposable
     [Fact]
     public async Task Lazy_CatalogModelWithPrefixes_AnnouncesTheMarkerBeforeTheLoad()
     {
-        await using var lazy = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "fast" });
+        await using var lazy = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "entry" });
 
         lazy.IsLoaded.Should().BeFalse();
         lazy.GetIdentity().Revision.Should().Be(LMSupplyEmbeddingService.PrefixedRevisionMarker,
@@ -299,7 +299,7 @@ public class LMSupplyEmbeddingServiceTests : IAsyncDisposable
     [Fact]
     public async Task GetIdentity_UseVectorSpaceRevision_BeforeTheLoad_ThrowsAndSaysHow()
     {
-        await using var lazy = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "fast", UseVectorSpaceRevision = true });
+        await using var lazy = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "entry", UseVectorSpaceRevision = true });
 
         var act = () => lazy.GetIdentity();
 
@@ -311,7 +311,7 @@ public class LMSupplyEmbeddingServiceTests : IAsyncDisposable
     // --- 0.50.0: the revision read from the cached files (LMSupply 0.72.0) before the load -------------------------
 
     private static LMSupplyEmbeddingService LazyWithPreRead(Func<CancellationToken, Task<string?>> preRead, bool useVectorSpaceRevision = true) =>
-        new(new LMSupplyEmbeddingOptions { ModelId = "fast", UseVectorSpaceRevision = useVectorSpaceRevision }, preRead);
+        new(new LMSupplyEmbeddingOptions { ModelId = "entry", UseVectorSpaceRevision = useVectorSpaceRevision }, preRead);
 
     [Fact]
     public async Task PreRead_GivesTheIdentityItsRevisionWithoutLoading()
@@ -325,7 +325,7 @@ public class LMSupplyEmbeddingServiceTests : IAsyncDisposable
         identity.VectorSpaceRevision.Should().Be("3f2a9c1b");
         lazy.IsLoaded.Should().BeFalse("the point of the pre-read is that the identity no longer needs the load");
 
-        await using var handSet = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "fast", Revision = "3f2a9c1b" });
+        await using var handSet = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "entry", Revision = "3f2a9c1b" });
         identity.Fingerprint.Should().Be(handSet.GetIdentity().Fingerprint, "the pre-read value names the same collection a hand revision of that value would");
     }
 
@@ -379,7 +379,7 @@ public class LMSupplyEmbeddingServiceTests : IAsyncDisposable
     [Fact]
     public async Task GetIdentity_WithoutTheOptIn_BeforeTheLoad_ReportsNoVectorSpaceRevisionAndDoesNotThrow()
     {
-        await using var lazy = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "fast" });
+        await using var lazy = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "entry" });
 
         lazy.GetIdentity().VectorSpaceRevision.Should().BeNull("the value exists only after the load");
         lazy.IsLoaded.Should().BeFalse();

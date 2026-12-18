@@ -12,7 +12,7 @@ namespace FluxIndex.Providers.LMSupply;
 /// </summary>
 public abstract class LMSupplyServiceOptionsBase
 {
-    /// <summary>LMSupply catalog alias (e.g. "default", "fast") or model id / path.</summary>
+    /// <summary>LMSupply catalog alias (e.g. "default", "entry") or model id / path.</summary>
     public string ModelId { get; set; } = "default";
 
     /// <summary>Receives download progress while the model is fetched on first load.</summary>

@@ -41,7 +41,7 @@ public sealed class ServiceCollectionExtensionsTests : IDisposable
         var services = new ServiceCollection();
         services.AddLMSupplyEmbedding(o =>
         {
-            o.ModelId = "fast";
+            o.ModelId = "entry";
             o.Embedder = new EmbedderOptions { CacheDirectory = _emptyCache };
         });
 
@@ -50,7 +50,7 @@ public sealed class ServiceCollectionExtensionsTests : IDisposable
         var identity = service.GetIdentity();
 
         identity.Provider.Should().Be("LMSupply");
-        identity.Model.Should().Be("fast");
+        identity.Model.Should().Be("entry");
         identity.Dimension.Should().Be(384, because: "the catalog announces multilingual-e5-small's dimension before any load");
         ((ILazilyLoadedModel)service).IsLoaded.Should().BeFalse();
         Directory.EnumerateFileSystemEntries(_emptyCache).Should().BeEmpty(because: "nothing may be downloaded at resolution time");
@@ -135,7 +135,7 @@ public sealed class ServiceCollectionExtensionsTests : IDisposable
     public async Task RevisionPreReadHostedService_FilesAnswer_AnnouncesTheFinalIdentityWithoutLoading()
     {
         await using var service = new LMSupplyEmbeddingService(
-            new LMSupplyEmbeddingOptions { ModelId = "fast", UseVectorSpaceRevision = true },
+            new LMSupplyEmbeddingOptions { ModelId = "entry", UseVectorSpaceRevision = true },
             _ => Task.FromResult<string?>("3f2a9c1b"));
         var hosted = new LMSupplyRevisionPreReadService(() => service, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
 

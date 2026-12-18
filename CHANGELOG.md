@@ -9,6 +9,9 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Dependencies
 - Re-pinned sibling package(s) `FluxGuard.Remote` 0.30.0 -> 0.32.0, `LMSupply.Embedder` 0.144.0 -> 0.145.0, `LMSupply.Generator` 0.144.0 -> 0.145.0, `LMSupply.Reranker` 0.144.0 -> 0.145.0.
+  LMSupply 0.145.0 retired the model aliases `fast`, `quality`, `large` and `xlarge`: a `ModelId` that names one now fails to
+  load with a message naming its replacement (`fast` is `entry`, the reranker's `quality` is `balanced`, the embedder's
+  `large` is `multilingual-e5-large`). The README and reference examples use the new names.
 
 ---
 

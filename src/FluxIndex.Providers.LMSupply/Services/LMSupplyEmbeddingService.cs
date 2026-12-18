@@ -118,7 +118,7 @@ public sealed partial class LMSupplyEmbeddingService : EmbeddingServiceBase, IAs
     /// <summary>
     /// Creates an embedding service by loading a local ONNX model now.
     /// </summary>
-    /// <param name="modelId">LMSupply catalog alias (e.g., "default", "fast", "large") or model ID.</param>
+    /// <param name="modelId">LMSupply catalog alias (e.g., "default", "entry", "multilingual-e5-large") or model ID.</param>
     /// <param name="revision">
     /// Optional pipeline revision. Raise it when the same model starts producing vectors that are
     /// incomparable with what is already indexed — an upgrade that changes tokenization, pooling or

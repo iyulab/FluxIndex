@@ -9,7 +9,7 @@ namespace FluxIndex.Providers.LMSupply.Tests;
 /// The lazily loading service announces the embedding identity from the catalog before the load and
 /// verifies it against the loaded model. If the two ever differed, the fingerprint — and with it the
 /// sqlite-vec table / collection name — would change after the first embedding call and silently split
-/// the index. Loads the real "fast" model (cached after the first run).
+/// the index. Loads the real "entry" model (cached after the first run).
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class LMSupplyEmbeddingLazyLoadIntegrationTests
@@ -21,7 +21,7 @@ public sealed class LMSupplyEmbeddingLazyLoadIntegrationTests
         // announced from it at host start, and the load verifies it.
         await using var service = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions
         {
-            ModelId = "fast",
+            ModelId = "entry",
             UseVectorSpaceRevision = true,
             LoadTimeout = TimeSpan.FromMinutes(10),
         });
@@ -30,7 +30,7 @@ public sealed class LMSupplyEmbeddingLazyLoadIntegrationTests
 
         await using var fresh = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions
         {
-            ModelId = "fast",
+            ModelId = "entry",
             UseVectorSpaceRevision = true,
             LoadTimeout = TimeSpan.FromMinutes(10),
         });
@@ -51,7 +51,7 @@ public sealed class LMSupplyEmbeddingLazyLoadIntegrationTests
         var reported = new List<DownloadProgress>();
         await using var service = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions
         {
-            ModelId = "fast",
+            ModelId = "entry",
             Progress = new Progress<DownloadProgress>(reported.Add),
             LoadTimeout = TimeSpan.FromMinutes(10),
         });
@@ -73,7 +73,7 @@ public sealed class LMSupplyEmbeddingLazyLoadIntegrationTests
     [Fact]
     public async Task ConcurrentFirstCalls_ShareOneLoad()
     {
-        await using var service = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "fast" });
+        await using var service = new LMSupplyEmbeddingService(new LMSupplyEmbeddingOptions { ModelId = "entry" });
 
         var calls = Enumerable.Range(0, 4)
             .Select(i => service.GenerateEmbeddingAsync($"concurrent call {i}", TestContext.Current.CancellationToken))

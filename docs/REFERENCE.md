@@ -293,7 +293,7 @@ using FluxIndex.Storage.SQLite;
 var context = FluxIndexContext.CreateBuilder()
     .UseSQLite("fluxindex.db")
     .AddSQLiteStorage()
-    .ConfigureServices(s => s.AddLMSupplyReranker("quality"))   // alias or model id
+    .ConfigureServices(s => s.AddLMSupplyReranker("balanced"))   // alias or model id
     .Build();
 ```
 
@@ -315,7 +315,7 @@ using LMSupply.Reranker;  // RerankerOptions
 
 services.AddLMSupplyReranker(options =>
 {
-    options.ModelId = "quality";
+    options.ModelId = "balanced";
     options.WarmUpOnStart = true;                 // load at host start instead of first use
     options.LoadTimeout = TimeSpan.FromMinutes(5); // null = no timeout
     options.Reranker = new RerankerOptions          // LMSupply loader options
