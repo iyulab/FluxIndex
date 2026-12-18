@@ -5,6 +5,13 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Dependencies
+- Re-pinned sibling package(s) `FluxGuard.Remote` 0.30.0 -> 0.32.0, `LMSupply.Embedder` 0.144.0 -> 0.145.0, `LMSupply.Generator` 0.144.0 -> 0.145.0, `LMSupply.Reranker` 0.144.0 -> 0.145.0.
+
+---
+
 ## [0.113.0] - 2026-12-17
 
 ### Added

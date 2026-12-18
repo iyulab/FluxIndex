@@ -11,7 +11,7 @@
     <!-- OpenAI .NET SDK: only for compiling the provider guide's own-implementation samples (SDK tests) -->
     <PackageVersion Include="OpenAI" Version="2.15.0" />
     <!-- FluxGuard (opt-in RAG security — FluxIndex.Integrations.FluxGuard) -->
-    <PackageVersion Include="FluxGuard.Remote" Version="0.30.0" />
+    <PackageVersion Include="FluxGuard.Remote" Version="0.32.0" />
     <!-- Caching -->
     <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="11.0.1" />
@@ -48,9 +48,9 @@
   <!-- AI/ML Packages -->
   <ItemGroup>
     <!-- LMSupply: Full AI stack (Embedder + Generator + Reranker) -->
-    <PackageVersion Include="LMSupply.Embedder" Version="0.144.0" />
-    <PackageVersion Include="LMSupply.Generator" Version="0.144.0" />
-    <PackageVersion Include="LMSupply.Reranker" Version="0.144.0" />
+    <PackageVersion Include="LMSupply.Embedder" Version="0.145.0" />
+    <PackageVersion Include="LMSupply.Generator" Version="0.145.0" />
+    <PackageVersion Include="LMSupply.Reranker" Version="0.145.0" />
   </ItemGroup>
   <!-- Storage/Cache Packages -->
   <ItemGroup>
