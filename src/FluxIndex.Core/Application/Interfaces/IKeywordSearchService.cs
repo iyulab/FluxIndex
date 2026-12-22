@@ -339,11 +339,6 @@ public class KeywordSearchOptions
     public bool EnableTermExpansion { get; set; }
 
     /// <summary>
-    /// Enable phrase search for better precision. Default: false.
-    /// </summary>
-    public bool EnablePhraseSearch { get; set; }
-
-    /// <summary>
     /// Filter results by document ID. Default: null (no filter).
     /// </summary>
     public string? DocumentIdFilter { get; set; }

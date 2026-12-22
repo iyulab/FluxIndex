@@ -131,11 +131,6 @@ public class SparseSearchOptions
     public bool EnableTermExpansion { get; set; }
 
     /// <summary>
-    /// 구문 검색 활성화
-    /// </summary>
-    public bool EnablePhraseSearch { get; set; }
-
-    /// <summary>
     /// Metadata conditions pushed into the keyword query, with the same vocabulary and match-any
     /// semantics as <see cref="VectorSearchOptions.Filters"/>.
     /// </summary>
@@ -194,8 +189,8 @@ public class SparseIndexStatistics
 /// </summary>
 /// <remarks>
 /// The similarity metric is the vector store's, fixed when its table or collection is created (for SQLite,
-/// <c>SQLiteVecOptions.VecTableOptions</c>); a search cannot switch it. Keyword knobs — term expansion, phrase
-/// search — belong to the keyword leg, <see cref="SparseSearchOptions"/>.
+/// <c>SQLiteVecOptions.VecTableOptions</c>); a search cannot switch it. Keyword knobs — term expansion, BM25
+/// parameters — belong to the keyword leg, <see cref="SparseSearchOptions"/>.
 /// </remarks>
 public class VectorSearchOptions
 {

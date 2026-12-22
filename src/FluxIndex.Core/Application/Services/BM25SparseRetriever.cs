@@ -616,8 +616,7 @@ public partial class BM25SparseRetriever : IKeywordSearchService, IPersistableSp
                 MinScore = options.MinScore,
                 K1 = options.K1,
                 B = options.B,
-                EnableTermExpansion = options.EnableTermExpansion,
-                EnablePhraseSearch = options.EnablePhraseSearch
+                EnableTermExpansion = options.EnableTermExpansion
             }
             : null;
 

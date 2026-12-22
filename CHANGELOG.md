@@ -11,6 +11,9 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 - **Breaking by observation: `PostgreSQLOptions.HnswIterativeScan` defaults to `RelaxedOrder`.** The previous default, `StrictOrder`, drops every row a later scan round finds nearer than one already returned: with `topK` 50 over 3,000 vectors it returned 867 of the 1,000 nearest rows, and `RelaxedOrder` returns 996. Results are still in distance order. **Migration**: none needed; set `StrictOrder` to keep the old result sets.
 - **Breaking by observation: a metadata filter matches a chunk whose metadata holds a list when any element of the list matches.** A filter `["tags"] = "sdk"` now finds a chunk stored with `["tags"] = new[] { "api", "sdk" }` in every vector store; only the keyword leg did, so hybrid search returned such a chunk from one leg and dropped it from the other. **Migration**: `DeleteByFilterAsync` follows the same rule and deletes those chunks too - review a filter you delete by if its key can hold a list. On Qdrant, store the chunks again: a list was written as the name of its .NET type.
 
+### Removed
+- **Breaking: `EnablePhraseSearch`** on `KeywordSearchOptions` and `SparseSearchOptions`. Nothing read it: setting it changed no result. **Migration**: delete the assignment.
+
 ### Fixed
 - **Qdrant filters match boolean metadata.** `true` was stored as `True` and compared with `true`, so such a filter found nothing. Points written before need to be stored again. Metadata lists also read back as lists of strings.
 - **The keyword index sees the elements of a list that comes back from a store as JSON**, in metadata and in filters.
