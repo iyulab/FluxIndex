@@ -79,9 +79,7 @@ public partial class SmallToBigRetriever : ISmallToBigRetriever
             LogSmallToBig16(_logger, preciseResults.Count);
 
             // 3. Big 확장: 컨텍스트 확장
-            var expandedResults = new List<SmallToBigResult>();
-
-            var expansionTasks = preciseResults.Take(options.MaxResults).Select(async result =>
+            var expansionTasks = preciseResults.Select(async result =>
             {
                 // Models.DocumentChunk를 Entities.DocumentChunk로 변환
                 var entityChunk = new DocumentChunkEntity
@@ -99,23 +97,16 @@ public partial class SmallToBigRetriever : ISmallToBigRetriever
                 };
 
                 return await CreateSmallToBigResultAsync(
-                    query, entityChunk, optimalWindowSize, options, complexityAnalysis, cancellationToken);
+                    query, entityChunk, result.FusedScore, optimalWindowSize, options, complexityAnalysis, cancellationToken);
             });
 
-            var expandedArray = await Task.WhenAll(expansionTasks);
-            expandedResults.AddRange(expandedArray.Where(r => r != null));
-
-            // 4. 결과 정렬 및 후처리
-            var finalResults = expandedResults
-                .Where(r => r.RelevanceScore >= options.MinRelevanceScore)
-                .OrderByDescending(r => r.RelevanceScore)
-                .Take(options.MaxResults)
-                .ToList();
+            // WhenAll keeps the order of its tasks: the results come out in the order the hybrid search ranked them.
+            var finalResults = await Task.WhenAll(expansionTasks);
 
             stopwatch.Stop();
-            LogSmallToBig15(_logger, finalResults.Count, stopwatch.ElapsedMilliseconds);
+            LogSmallToBig15(_logger, finalResults.Length, stopwatch.ElapsedMilliseconds);
 
-            return finalResults.AsReadOnly();
+            return finalResults;
         }
         catch (Exception ex)
         {
@@ -519,23 +510,21 @@ public partial class SmallToBigRetriever : ISmallToBigRetriever
         SmallToBigOptions options,
         CancellationToken cancellationToken)
     {
-        // 하이브리드 검색으로 정밀한 매칭 수행
+        // The fusion is left to the hybrid search, so its answer here is the one a direct hybrid search gives.
         var hybridOptions = new HybridSearchOptions
         {
-            MaxResults = Math.Max(options.MaxResults * 2, 20), // 확장을 위해 더 많은 결과 요청
-            FusionMethod = FusionMethod.RRF,
-            VectorWeight = 0.7,
-            SparseWeight = 0.3,
+            MaxResults = options.MaxResults,
             LegFailure = options.LegFailure
         };
 
         var hybridResults = await _hybridSearchService.SearchAsync(query, hybridOptions, cancellationToken);
-        return hybridResults.Results.ToList();
+        return hybridResults.Results.Where(r => r.FusedScore >= options.MinRelevanceScore).ToList();
     }
 
     private async Task<SmallToBigResult> CreateSmallToBigResultAsync(
         string query,
         DocumentChunkEntity primaryChunk,
+        double relevanceScore,
         int windowSize,
         SmallToBigOptions options,
         QueryComplexityAnalysis complexityAnalysis,
@@ -604,7 +593,7 @@ public partial class SmallToBigRetriever : ISmallToBigRetriever
         {
             PrimaryChunk = primaryChunk,
             ContextChunks = contextChunkEntities,
-            RelevanceScore = CalculateOverallRelevance(cacheChunk, expansionResult.ExpandedChunks, query),
+            RelevanceScore = relevanceScore,
             WindowSize = windowSize,
             ExpansionReason = strategy.Reasoning,
             Strategy = strategy,
@@ -1026,25 +1015,6 @@ public partial class SmallToBigRetriever : ISmallToBigRetriever
         var diversityScore = CalculateContextDiversity(expandedChunks);
 
         return (avgQuality * 0.7) + (diversityScore * 0.3);
-    }
-
-    private static double CalculateOverallRelevance(DocumentChunk primaryChunk, List<DocumentChunk> contextChunks, string query)
-    {
-        var primaryRelevance = CalculateQueryRelevance(primaryChunk.Content, query);
-        var contextRelevance = contextChunks.Count != 0
-            ? contextChunks.Average(c => CalculateQueryRelevance(c.Content, query))
-            : 0.0;
-
-        return (primaryRelevance * 0.7) + (contextRelevance * 0.3);
-    }
-
-    private static double CalculateQueryRelevance(string content, string query)
-    {
-        var contentWords = content.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var queryWords = query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-
-        var matchCount = queryWords.Count(qw => contentWords.Contains(qw));
-        return (double)matchCount / Math.Max(1, queryWords.Length);
     }
 
     private static double CalculateExpansionEfficiency(ContextExpansionResult result)

@@ -30,6 +30,8 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   `Hybrid`. `AdaptiveSearchResult.UsedStrategy` is the strategy that produced the results (after any fallback),
   `SelectedStrategy` the one chosen before it ran. When a strategy loses the leg it needs, a fallback answers and
   `IsDegraded` is `true`; the search throws only when no strategy can answer.
+  `context.SmallToBigSearchAsync(query)` returns the hybrid search's hits, in its order and with its score as
+  `RelevanceScore`, each with the chunks around it as `ContextChunks`.
 - **Any `Microsoft.Extensions.AI` embedding generator** — builder `UseEmbeddingGenerator(documents, queries)` (or
   `services.AddEmbeddingGeneratorEmbedding(queriesServiceKey)` in DI) takes an `IEmbeddingGenerator<string, Embedding<float>>`
   — OpenAI, Azure OpenAI, Ollama, LMSupply, IronHive — with no `IEmbeddingService` to write. The query side of an

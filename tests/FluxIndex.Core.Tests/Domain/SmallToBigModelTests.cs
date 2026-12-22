@@ -106,7 +106,7 @@ public class SmallToBigOptionsTests
         var options = new SmallToBigOptions();
 
         Assert.Equal(10, options.MaxResults);
-        Assert.Equal(0.1, options.MinRelevanceScore);
+        Assert.Equal(0.0, options.MinRelevanceScore);
         Assert.Equal(3, options.DefaultWindowSize);
         Assert.Equal(10, options.MaxWindowSize);
         Assert.True(options.EnableAdaptiveWindowing);

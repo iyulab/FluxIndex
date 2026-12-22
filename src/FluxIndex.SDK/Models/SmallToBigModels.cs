@@ -21,7 +21,8 @@ public class SmallToBigSearchResult
     public List<DocumentChunk> ContextChunks { get; set; } = new();
 
     /// <summary>
-    /// 전체 결과의 관련성 점수
+    /// The score the hybrid search gave the primary chunk (<c>HybridSearchResult.FusedScore</c>). The results are in that
+    /// order; context chunks do not change it.
     /// </summary>
     public double RelevanceScore { get; set; }
 
@@ -57,9 +58,11 @@ public class SmallToBigSearchOptions
     public int MaxResults { get; set; } = 10;
 
     /// <summary>
-    /// 최소 관련성 점수
+    /// Drops results whose <c>RelevanceScore</c> is below this. The default, 0, drops nothing. The score is relative to
+    /// the other hits of the same search under the default fusion - the weakest hit scores 0 however good it is - so a
+    /// value above 0 cuts the tail of a result list and does not say how relevant a hit is.
     /// </summary>
-    public double MinRelevanceScore { get; set; } = 0.1;
+    public double MinRelevanceScore { get; set; }
 
     /// <summary>
     /// 기본 윈도우 크기

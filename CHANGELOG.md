@@ -5,6 +5,12 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Breaking: a small-to-big search keeps every hit its hybrid search found.** `RelevanceScore` was the share of the query's words that appear letter for letter in the chunk, and the default `MinRelevanceScore` of 0.1 dropped the rest: a chunk found by meaning alone, a word next to punctuation, a Korean noun with a particle. It is now the hybrid search's fused score, the results are in that order, and `MinRelevanceScore` defaults to 0. Adaptive search's `TwoStage` strategy and the agentic router's `SmallToBig` strategy answer with those hits too. **Migration**: remove a `MinRelevanceScore` tuned to the old score, and expect more results.
+- **Breaking by observation: a small-to-big search leaves the fusion to the hybrid search** instead of fixing RRF at 0.7/0.3, so its primary chunks are the ones a hybrid search with the same `MaxResults` returns.
+
 ## [0.114.0] - 2026-12-22
 
 ### Added
