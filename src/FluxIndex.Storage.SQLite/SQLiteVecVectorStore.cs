@@ -1252,6 +1252,10 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
         var hasFilter = filters is { Count: > 0 };
         var ftsMatcher = MetadataFilterMatcher.Compile(filters);
 
+        var escapedQuery = EscapeFts5Query(textQuery);
+        if (escapedQuery.Length == 0)
+            return [];
+
         try
         {
             var connection = context.Database.GetDbConnection();
@@ -1259,9 +1263,6 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             {
                 await context.Database.OpenConnectionAsync(cancellationToken);
             }
-
-            // FTS5 쿼리 이스케이프 (특수문자 처리)
-            var escapedQuery = EscapeFts5Query(textQuery);
 
             using var command = connection.CreateCommand();
             command.CommandText = @"
@@ -1316,8 +1317,9 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // An empty list would read as "no text match" and let the vector rows pass for the whole answer.
             LogFts5SearchFailed(_logger, ex);
-            return Enumerable.Empty<(DocumentChunk, float)>();
+            throw;
         }
     }
 
@@ -1335,8 +1337,6 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
 
         // 각 단어를 따옴표로 감싸서 특수문자 문제 방지
         var words = escaped.Split(FtsQuerySeparators, StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length == 0) return "*"; // 빈 쿼리 처리
-
         return string.Join(" OR ", words.Select(w => $"\"{w}\""));
     }
 
@@ -1354,6 +1354,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             return Enumerable.Empty<DocumentChunk>();
         }
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var results = await SearchWithFts5Async(context, textQuery, topK, filters: null, cancellationToken);
         return results.Select(r => r.Chunk);

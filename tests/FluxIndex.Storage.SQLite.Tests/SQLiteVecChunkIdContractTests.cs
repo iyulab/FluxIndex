@@ -2,6 +2,8 @@ using AwesomeAssertions;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Domain.Entities;
 using FluxIndex.Storage.SQLite.Tests.Infrastructure;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -127,6 +129,27 @@ public class SQLiteVecChunkIdContractTests : IAsyncLifetime
         var vecStore = (SQLiteVecVectorStore)readerStore;
         (await vecStore.TextSearchAsync("second", 10, ct)).Should().ContainSingle(c => c.Id == "dup");
         (await vecStore.TextSearchAsync("first", 10, ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AFailedTextSearch_IsThrown_AndAQueryWithoutWordsFindsNothing()
+    {
+        CITestHelper.SkipIfSqliteVecNotAvailable();
+        var ct = TestContext.Current.CancellationToken;
+        var store = (SQLiteVecVectorStore)_writer.GetRequiredService<IVectorStore>();
+        await store.StoreAsync(Chunk("c1", "some wording", Embedding(1)), ct);
+
+        foreach (var query in new[] { "*", " : ", "?!", "\"" })
+            (await store.TextSearchAsync(query, 10, ct)).Should().BeEmpty();
+        (await store.HybridSearchAsync(Embedding(1), "*", cancellationToken: ct)).Should().ContainSingle("the vector leg answers");
+
+        await using (var context = await _writer.GetRequiredService<IDbContextFactory<SQLiteVecDbContext>>().CreateDbContextAsync(ct))
+            await context.Database.ExecuteSqlRawAsync("DROP TABLE chunk_fts", ct);
+
+        var hybrid = () => store.HybridSearchAsync(Embedding(1), "wording", cancellationToken: ct);
+        await hybrid.Should().ThrowAsync<SqliteException>("vector rows alone would pass for the whole answer");
+        var text = () => store.TextSearchAsync("wording", 10, ct);
+        await text.Should().ThrowAsync<SqliteException>();
     }
 
     [Fact]
