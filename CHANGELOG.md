@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.114.0] - 2026-12-22
 
 ### Added
 - **Hybrid search says which legs answered.** `HybridSearchResponse.Legs` reports each leg as `Completed`, `Failed` (with its exception) or `NotAvailable` and how many rows it gave; `IsDegraded` is `true` when one failed. The SDK's `SearchResponse` and `BatchHybridSearchResult` carry the same, and `AdaptiveSearchResult.IsDegraded` says it for adaptive search, which falls back to another strategy when the selected one loses its leg.
@@ -20,7 +20,6 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 - **Breaking: a reranker reads the whole chunk.** `RerankOptions.MaxContentLength` is `int?` and unset by default; it was 512 characters, so everything after that never counted. Scores and order change for longer chunks, a hosted reranker bills for the longer input, and a server that rejects long input instead of cutting it fails the search. **Migration**: set `RerankMaxContentLength` (or `MaxContentLength`) to 512 to keep the old behaviour, or to what your server accepts.
 - **Breaking by observation: `PostgreSQLOptions.HnswIterativeScan` defaults to `RelaxedOrder`.** The previous default, `StrictOrder`, drops every row a later scan round finds nearer than one already returned: with `topK` 50 over 3,000 vectors it returned 867 of the 1,000 nearest rows, and `RelaxedOrder` returns 996. Results are still in distance order. **Migration**: none needed; set `StrictOrder` to keep the old result sets.
 - **Breaking by observation: a metadata filter matches a chunk whose metadata holds a list when any element of the list matches.** A filter `["tags"] = "sdk"` now finds a chunk stored with `["tags"] = new[] { "api", "sdk" }` in every vector store; only the keyword leg did, so hybrid search returned such a chunk from one leg and dropped it from the other. **Migration**: `DeleteByFilterAsync` follows the same rule and deletes those chunks too - review a filter you delete by if its key can hold a list. On Qdrant, store the chunks again: a list was written as the name of its .NET type.
-
 - **Breaking: the SQLite store throws when its text search fails** (`HybridSearchAsync`, `TextSearchAsync`). It returned no text matches, so vector rows alone passed for the whole hybrid answer. A query without words still finds nothing.
 
 ### Removed
