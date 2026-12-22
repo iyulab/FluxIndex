@@ -34,12 +34,13 @@ public class PostgreSQLOptions
     /// <summary>
     /// What an HNSW index scan does when its candidates run out before the search has <c>topK * 3</c> rows - which a metadata
     /// filter makes likely, because the filter is applied to the candidates the index returns. Default
-    /// <see cref="HnswIterativeScan.StrictOrder"/>: pgvector (0.8.0 and later) keeps scanning, so a search returns as many
-    /// rows as match, in distance order, instead of silently fewer. <see cref="HnswIterativeScan.Off"/> is pgvector's own
+    /// <see cref="HnswIterativeScan.RelaxedOrder"/>: pgvector (0.8.0 and later) keeps scanning, so a search returns as many
+    /// rows as match instead of silently fewer, and the store puts them in distance order. <see cref="HnswIterativeScan.StrictOrder"/>
+    /// drops the rows a later round finds nearer than one already returned, which lowers recall for a large <c>topK</c>. <see cref="HnswIterativeScan.Off"/> is pgvector's own
     /// default (the scan stops at <see cref="HnswEfSearch"/> candidates). An older pgvector cannot do it; the store logs one
     /// warning for that database and searches as before.
     /// </summary>
-    public HnswIterativeScan HnswIterativeScan { get; set; } = HnswIterativeScan.StrictOrder;
+    public HnswIterativeScan HnswIterativeScan { get; set; } = HnswIterativeScan.RelaxedOrder;
 
     /// <summary>
     /// <c>hnsw.ef_search</c> for each search: how many candidates an HNSW scan keeps (pgvector's default is 40, so an

@@ -20,7 +20,7 @@ namespace FluxIndex.Storage.PostgreSQL;
 /// PostgreSQL with pgvector storage implementation for FluxIndex.
 /// Uses pgvector's native cosine distance for efficient vector search.
 /// </summary>
-public partial class PostgreSQLVectorStore : VectorStoreBase
+public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
 {
     private readonly IDbContextFactory<FluxIndexDbContext> _contextFactory;
     private readonly PostgreSQLOptions _options;
@@ -686,20 +686,14 @@ public partial class PostgreSQLVectorStore : VectorStoreBase
         var (context, transaction) = await BeginActiveWriteAsync(cancellationToken);
         await using var ownedContext = context;
         await using var ownedTransaction = transaction; // disposed first; rolls back unless committed
-        // AsTracking regardless of how this context happens to be registered — the sibling
-        // quantized context is NoTracking, where Remove() on a detached instance throws if the
-        // same row is already tracked.
-        var entity = await context.Vectors
-            .AsTracking()
-            .FirstOrDefaultAsync(v => v.Id == ChunkStorageId.ToStorageGuid(id), cancellationToken);
-
-        if (entity == null) return false;
-
-        context.Vectors.Remove(entity);
-        await context.SaveChangesAsync(cancellationToken);
+        // One DELETE, not a read and a delete: of two overlapping calls the second finds nothing and returns false, where
+        // SaveChanges threw DbUpdateConcurrencyException for the row the first one had removed.
+        var deleted = await context.Vectors
+            .Where(v => v.Id == ChunkStorageId.ToStorageGuid(id))
+            .ExecuteDeleteAsync(cancellationToken);
         if (transaction is not null)
             await transaction.CommitAsync(cancellationToken);
-        return true;
+        return deleted > 0;
     }
 
     protected override async Task<bool> UpdateCoreAsync(DocumentChunk chunk, CancellationToken cancellationToken)
@@ -752,19 +746,61 @@ public partial class PostgreSQLVectorStore : VectorStoreBase
         var (context, transaction) = await BeginActiveWriteAsync(cancellationToken);
         await using var ownedContext = context;
         await using var ownedTransaction = transaction; // disposed first; rolls back unless committed
-        var entities = await context.Vectors
-            .AsTracking()
+        var deleted = await context.Vectors
             .Where(v => v.DocumentId == documentId)
-            .ToListAsync(cancellationToken);
-
-        if (entities.Count == 0) return false;
-
-        context.Vectors.RemoveRange(entities);
-        await context.SaveChangesAsync(cancellationToken);
+            .ExecuteDeleteAsync(cancellationToken);
         if (transaction is not null)
             await transaction.CommitAsync(cancellationToken);
-        return true;
+        return deleted > 0;
     }
+
+    /// <inheritdoc cref="IVectorStore.ReplaceDocumentsAsync"/>
+    /// <remarks>
+    /// One transaction: a reader sees every old chunk or every new one, and an interrupted call changes nothing. Overlapping
+    /// calls for the same document wait for each other, so the document ends up as one of them wrote it, never as both.
+    /// </remarks>
+    public async Task<IReadOnlyList<string>> ReplaceDocumentsAsync(
+        IReadOnlyCollection<string> documentIds,
+        IReadOnlyList<DocumentChunk> chunks,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        ArgumentNullException.ThrowIfNull(chunks);
+        await PrepareToStoreAsync(chunks, cancellationToken);
+
+        var replaced = documentIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
+        var ids = chunks.Select(chunk => chunk.EnsureId()).ToList();
+
+        var (context, spaceTransaction) = await BeginActiveWriteAsync(cancellationToken, checkBinding: chunks.Count > 0);
+        await using var ownedContext = context;
+        await using var transaction = spaceTransaction ?? await context.Database.BeginTransactionAsync(cancellationToken);
+
+        // Taken in key order, so two calls replacing the same documents in another order cannot deadlock.
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(k) FROM (SELECT DISTINCT hashtextextended(d, {DocumentLockSeed}) AS k FROM unnest({replaced}) AS d ORDER BY k) AS keys",
+            cancellationToken);
+
+        await context.Vectors.Where(v => replaced.Contains(v.DocumentId)).ExecuteDeleteAsync(cancellationToken);
+
+        // A chunk id may already belong to a document that is not being replaced: storing it there is an update, as in StoreAsync.
+        // Of two chunks with one id the last wins, as when they are stored one after the other.
+        var byKey = new Dictionary<Guid, DocumentChunk>();
+        foreach (var chunk in chunks)
+            byKey[ChunkStorageId.ToStorageGuid(chunk.Id)] = chunk;
+        var keys = byKey.Keys.ToList();
+        var existing = await context.Vectors.AsTracking()
+            .Where(v => keys.Contains(v.Id))
+            .ToDictionaryAsync(v => v.Id, cancellationToken);
+        foreach (var (key, chunk) in byKey)
+            Upsert(context, existing.GetValueOrDefault(key), chunk);
+
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return ids;
+    }
+
+    // Seed of the per-document advisory lock keys, so they do not collide with another application's hashtextextended keys.
+    private const long DocumentLockSeed = 0x466C7578496478; // "FluxIdx"
 
     protected override async Task<int> CountCoreAsync(CancellationToken cancellationToken)
     {

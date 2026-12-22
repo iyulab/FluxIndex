@@ -123,6 +123,10 @@ Only columns that can be added without inventing data for existing rows are adde
 a default); a required column with no default is refused with the same actionable error. Columns your
 database has that the model does not, and type differences, are left alone.
 
+On PostgreSQL the tables go where the connection's `search_path` says. To keep a store in its own schema, create the
+schema and connect with `Search Path=<schema>,<schema of the vector extension>`. A table found anywhere on the path is
+used, so leave out a schema that already holds another store's tables.
+
 Opt out per component when you manage the schema externally:
 
 ```csharp

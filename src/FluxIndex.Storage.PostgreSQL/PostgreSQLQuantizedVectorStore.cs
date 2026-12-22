@@ -200,45 +200,40 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var guid = ChunkStorageId.ToStorageGuid(id);
-        // AsTracking: NoTracking context — Remove() on a detached instance throws when the same
-        // row is already tracked (a Store in the same scope leaves it so).
-        var entity = await context.Vectors.AsTracking().FirstOrDefaultAsync(v => v.Id == guid, cancellationToken);
+        var entity = await context.Vectors.AsNoTracking().FirstOrDefaultAsync(v => v.Id == guid, cancellationToken);
         if (entity == null) return false;
 
-        context.Vectors.Remove(entity);
-
-        var quantizedKeys = QuantizedChunkKeys(entity).Append(id).Distinct(StringComparer.Ordinal).ToList();
-        var quantizedEntities = await context.QuantizedVectors
-            .AsTracking()
-            .Where(q => quantizedKeys.Contains(q.ChunkId))
-            .ToListAsync(cancellationToken);
-        context.QuantizedVectors.RemoveRange(quantizedEntities);
-
-        await context.SaveChangesAsync(cancellationToken);
-        return true;
+        return await DeleteRowsAsync(context, [entity], QuantizedChunkKeys(entity).Append(id), cancellationToken);
     }
 
     public async Task<bool> DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var entities = await context.Vectors
-            .AsTracking()
+            .AsNoTracking()
             .Where(v => v.DocumentId == documentId)
             .ToListAsync(cancellationToken);
 
         if (entities.Count == 0) return false;
 
-        var quantizedKeys = entities.SelectMany(QuantizedChunkKeys).Distinct(StringComparer.Ordinal).ToList();
-        var quantizedEntities = await context.QuantizedVectors
-            .AsTracking()
-            .Where(q => quantizedKeys.Contains(q.ChunkId))
-            .ToListAsync(cancellationToken);
+        return await DeleteRowsAsync(context, entities, entities.SelectMany(QuantizedChunkKeys), cancellationToken);
+    }
 
-        context.Vectors.RemoveRange(entities);
-        context.QuantizedVectors.RemoveRange(quantizedEntities);
-        await context.SaveChangesAsync(cancellationToken);
-
-        return true;
+    /// <summary>
+    /// Deletes <paramref name="rows"/> and their quantized rows in one transaction, and returns whether any was still there.
+    /// The deletes are statements, not tracked removals: a row an overlapping call already deleted is nothing to delete,
+    /// where <c>SaveChanges</c> threw <c>DbUpdateConcurrencyException</c>.
+    /// </summary>
+    private static async Task<bool> DeleteRowsAsync(
+        FluxIndexQuantizedDbContext context, IReadOnlyList<QuantizedVectorEntity> rows, IEnumerable<string> quantizedKeys, CancellationToken cancellationToken)
+    {
+        var ids = rows.Select(r => r.Id).ToList();
+        var keys = quantizedKeys.Distinct(StringComparer.Ordinal).ToList();
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        var deleted = await context.Vectors.Where(v => ids.Contains(v.Id)).ExecuteDeleteAsync(cancellationToken);
+        await context.QuantizedVectors.Where(q => keys.Contains(q.ChunkId)).ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return deleted > 0;
     }
 
     /// <inheritdoc />

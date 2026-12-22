@@ -384,13 +384,15 @@ Filter semantics (identical across every store):
 - **Collection value** (`List<string>`, arrays, JSON arrays …) → **match ANY element** (OR within
   the key — Qdrant MatchAny, PostgreSQL per-element jsonb containment). One query replaces an
   N-way fan-out: `filter: new() { ["document_id"] = fileHashes }`.
+- **A chunk whose metadata holds a collection** (`["tags"] = new[] { "api", "sdk" }`) matches when any of its elements
+  does, in every vector store and in the keyword leg.
 - **Unsupported values** (arbitrary objects, nested/empty collections) **throw
   `ArgumentException`** — never a silent zero-result.
 
 On PostgreSQL the filter runs in SQL, and an HNSW index returns only the candidates it holds (`hnsw.ef_search`, 40 by default), so
 a filter that matches a small share of the table used to come back short or empty while more rows matched. The store now has
-pgvector keep scanning until the limit is met (`PostgreSQLOptions.HnswIterativeScan`, default `StrictOrder`; `RelaxedOrder` is faster
-and puts rows in order afterwards; `Off` stops at `hnsw.ef_search` candidates and is set explicitly, since pgvector 1.0 scans iteratively by default). This needs pgvector 0.8.0; an older one is searched as before and
+pgvector keep scanning until the limit is met (`PostgreSQLOptions.HnswIterativeScan`, default `RelaxedOrder`, which the store puts in distance
+order afterwards; `StrictOrder` drops the rows a later scan round finds nearer than one already returned, so a large `topK` loses near neighbours; `Off` stops at `hnsw.ef_search` candidates and is set explicitly, since pgvector 1.0 scans iteratively by default). This needs pgvector 0.8.0; an older one is searched as before and
 the store logs one warning for that database. `HnswEfSearch` and `HnswMaxScanTuples` set `hnsw.ef_search` and `hnsw.max_scan_tuples`
 for each search (a filter matching a tiny share of a very large table can still hit the scan's row limit).
 

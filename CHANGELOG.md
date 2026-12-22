@@ -8,11 +8,15 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ## [Unreleased]
 
 ### Changed
+- **Breaking by observation: `PostgreSQLOptions.HnswIterativeScan` defaults to `RelaxedOrder`.** The previous default, `StrictOrder`, drops every row a later scan round finds nearer than one already returned: with `topK` 50 over 3,000 vectors it returned 867 of the 1,000 nearest rows, and `RelaxedOrder` returns 996. Results are still in distance order. **Migration**: none needed; set `StrictOrder` to keep the old result sets.
 - **Breaking by observation: a metadata filter matches a chunk whose metadata holds a list when any element of the list matches.** A filter `["tags"] = "sdk"` now finds a chunk stored with `["tags"] = new[] { "api", "sdk" }` in every vector store; only the keyword leg did, so hybrid search returned such a chunk from one leg and dropped it from the other. **Migration**: `DeleteByFilterAsync` follows the same rule and deletes those chunks too - review a filter you delete by if its key can hold a list. On Qdrant, store the chunks again: a list was written as the name of its .NET type.
 
 ### Fixed
 - **Qdrant filters match boolean metadata.** `true` was stored as `True` and compared with `true`, so such a filter found nothing. Points written before need to be stored again. Metadata lists also read back as lists of strings.
 - **The keyword index sees the elements of a list that comes back from a store as JSON**, in metadata and in filters.
+- **A PostgreSQL store in a schema other than `public` starts again.** The tables were created through the connection's `search_path` and looked up in `public`, so the second start failed with `42P07: relation "vectors" already exists`, and columns added by a later version were not.
+- **`ReplaceDocumentsAsync` on PostgreSQL is one transaction.** A reader could see the old and the new chunks together, an interrupted call left both, and overlapping calls for one document kept the chunks of each. Readers see one whole version now and overlapping calls wait for each other, so re-indexing a document is atomic in the vector store.
+- **Overlapping deletes of the same chunk or document no longer throw `DbUpdateConcurrencyException`** in the PostgreSQL stores; the later call returns `false`.
 
 ### Dependencies
 - Re-pinned sibling package(s) `FluxGuard.Remote` 0.30.0 -> 0.32.0, `LMSupply.Embedder` 0.144.0 -> 0.145.0, `LMSupply.Generator` 0.144.0 -> 0.145.0, `LMSupply.Reranker` 0.144.0 -> 0.145.0.

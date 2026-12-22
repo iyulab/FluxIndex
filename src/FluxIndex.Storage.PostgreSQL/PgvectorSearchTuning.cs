@@ -17,10 +17,14 @@ public enum HnswIterativeScan
     /// so it means the same on every version.</summary>
     Off,
 
-    /// <summary>Keeps scanning until the limit is met; rows may arrive slightly out of order, and the search puts them in order afterwards.</summary>
+    /// <summary>Keeps scanning until the limit is met; rows may arrive slightly out of order, and the search puts them in order afterwards. The default.</summary>
     RelaxedOrder,
 
-    /// <summary>Keeps scanning until the limit is met and keeps the rows in exact distance order.</summary>
+    /// <summary>
+    /// Keeps scanning until the limit is met and returns rows in exact distance order - which pgvector does by dropping every
+    /// row a later round finds nearer than one it already returned. Those rows are missing from the result, so a large
+    /// <c>topK</c> loses near neighbours that <see cref="RelaxedOrder"/> returns.
+    /// </summary>
     StrictOrder,
 }
 

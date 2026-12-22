@@ -226,7 +226,7 @@ internal static class RelationalSchemaProvisioner
 
         foreach (var table in model.GetRelationalModel().Tables)
         {
-            var schema = table.Schema ?? "public";
+            var schema = ActualSchema(context, table);
             var existing = GetExistingColumns(context, schema, table.Name);
             var (add, refuse) = PlanColumns(
                 table.Columns.Select(c => new ModelColumn(c.Name, CanAddInPlace(c))),
@@ -305,7 +305,7 @@ internal static class RelationalSchemaProvisioner
 
         foreach (var table in model.GetRelationalModel().Tables)
         {
-            var schema = table.Schema ?? "public";
+            var schema = ActualSchema(context, table);
             var existing = GetExistingColumnMaxLengths(context, schema, table.Name);
             var widen = PlanWidenings(
                 table.Columns.Select(c => new BoundedColumn(c.Name, c.MaxLength)),
@@ -339,18 +339,49 @@ internal static class RelationalSchemaProvisioner
     };
 
     /// <summary>
-    /// Schema-qualified relation names owned by the context, taken from the EF model so the DDL stays
+    /// The relation names owned by the context, as quoted SQL names, taken from the EF model so the DDL stays
     /// single-sourced (hand-written CREATE TABLE would restate column types and index definitions and
-    /// drift from the model).
+    /// drift from the model). A table the model gives no schema stays unqualified, because creating and querying it go
+    /// through the connection's <c>search_path</c>: looking it up in <c>public</c> missed a store created in another schema,
+    /// and the next start failed creating it again with <c>42P07</c>.
     /// </summary>
     private static string[] GetOwnedRelations(DbContext context)
     {
         return context.Model.GetEntityTypes()
-            .Select(entityType => (schema: entityType.GetSchema() ?? "public", table: entityType.GetTableName()))
-            .Where(relation => !string.IsNullOrEmpty(relation.table))
-            .Select(relation => $"{relation.schema}.{relation.table}")
+            .Where(entityType => !string.IsNullOrEmpty(entityType.GetTableName()))
+            .Select(entityType => SqlName(entityType.GetSchema(), entityType.GetTableName()!))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+    }
+
+    private static string SqlName(string? schema, string table)
+    {
+        var quoted = Quote(table);
+        return string.IsNullOrEmpty(schema) ? quoted : $"{Quote(schema)}.{quoted}";
+
+        static string Quote(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
+
+    /// <summary>The schema an existing table is in: the model's, or the first on the <c>search_path</c> that holds it.</summary>
+    private static string ActualSchema(DbContext context, ITable table)
+    {
+        if (!string.IsNullOrEmpty(table.Schema))
+        {
+            return table.Schema;
+        }
+
+        string? schema = null;
+        WithOpenConnection(context, connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                "SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass(@relation)";
+            command.Transaction = context.Database.CurrentTransaction?.GetDbTransaction();
+            AddParameter(command, "relation", SqlName(null, table.Name));
+            schema = command.ExecuteScalar() as string;
+        });
+
+        return schema ?? throw new InvalidOperationException($"Table {table.Name} is not on this connection's search_path.");
     }
 
     private static HashSet<string> GetExistingRelations(
