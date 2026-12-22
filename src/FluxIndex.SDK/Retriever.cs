@@ -429,12 +429,13 @@ public partial class Retriever
     private async Task<List<SearchResult>> RerankAsync(
         string query,
         List<SearchResult> results,
-        int topK,
+        SearchOptions options,
         CancellationToken cancellationToken)
     {
         if (results.Count == 0)
             return results;
 
+        var topK = options.TopK;
         var byId = new Dictionary<string, SearchResult>(StringComparer.Ordinal);
         var candidates = new List<RetrievalCandidate>(results.Count);
         for (var i = 0; i < results.Count; i++)
@@ -453,7 +454,8 @@ public partial class Retriever
             });
         }
 
-        var reranked = await _reranker!.RerankAsync(query, candidates, new RerankOptions { TopN = topK }, cancellationToken);
+        var reranked = await _reranker!.RerankAsync(
+            query, candidates, new RerankOptions { TopN = topK, MaxContentLength = options.RerankMaxContentLength }, cancellationToken);
 
         var ordered = new List<SearchResult>(topK);
         foreach (var item in reranked.OrderBy(r => r.NewRank).ThenByDescending(r => r.RerankScore))
@@ -579,7 +581,7 @@ public partial class Retriever
         // After the security pass: a document it removed must not reach the reranker's model either.
         if (options.UseReranker && _reranker != null)
         {
-            results = await RerankAsync(query, results, options.TopK, cancellationToken);
+            results = await RerankAsync(query, results, options, cancellationToken);
         }
 
         return new SearchResponse

@@ -73,6 +73,20 @@ public class RetrieverRerankerTests
     }
 
     [Fact]
+    public async Task RerankMaxContentLength_ReachesTheReranker_AndIsUnsetByDefault()
+    {
+        var reranker = new ReversingReranker();
+        var context = await BuildAsync(reranker);
+        var options = new SearchOptions { TopK = 2, UseReranker = true, UseHybridSearch = false, MinSimilarity = -1f };
+
+        await context.Retriever.SearchAsync("retention", options, TestContext.Current.CancellationToken);
+        options.RerankMaxContentLength = 2_000;
+        await context.Retriever.SearchAsync("retention", options, TestContext.Current.CancellationToken);
+
+        reranker.Calls.Select(c => c.MaxContentLength).Should().Equal(null, 2_000);
+    }
+
+    [Fact]
     public async Task ARegisteredReranker_IsNotCalled_UnlessTheSearchAsksForIt()
     {
         var reranker = new ReversingReranker();
@@ -98,7 +112,7 @@ public class RetrieverRerankerTests
     /// <summary>Deterministic: ranks the candidates in the reverse of the order retrieval gave them.</summary>
     private sealed class ReversingReranker : IReranker
     {
-        public List<(string Query, int CandidateCount, int TopN)> Calls { get; } = [];
+        public List<(string Query, int CandidateCount, int TopN, int? MaxContentLength)> Calls { get; } = [];
 
         public Task<IEnumerable<RerankResult>> RerankAsync(
             string query,
@@ -107,7 +121,7 @@ public class RetrieverRerankerTests
             CancellationToken cancellationToken = default)
         {
             var list = candidates.ToList();
-            Calls.Add((query, list.Count, options?.TopN ?? -1));
+            Calls.Add((query, list.Count, options?.TopN ?? -1, options?.MaxContentLength));
             var results = list
                 .OrderByDescending(c => c.InitialRank)
                 .Select((c, i) => new RerankResult

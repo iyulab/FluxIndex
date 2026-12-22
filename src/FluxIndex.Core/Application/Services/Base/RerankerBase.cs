@@ -56,7 +56,7 @@ public abstract class RerankerBase : IReranker
 
         // Prepare documents for reranking
         var documents = candidateList
-            .Select(c => TruncateContent(c.Content, opts.MaxContentLength))
+            .Select(c => opts.MaxContentLength is { } max ? TruncateContent(c.Content, max) : c.Content)
             .ToList();
 
         // Call provider-specific reranking

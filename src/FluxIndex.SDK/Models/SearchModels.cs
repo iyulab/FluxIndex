@@ -103,6 +103,12 @@ public class SearchOptions
     public float? KeywordWeight { get; set; }
 
     /// <summary>
+    /// Cuts each candidate to this many characters before the reranker sees it. Null (the default) sends the whole chunk
+    /// and leaves the limit to the reranker's model. Read only when <see cref="UseReranker"/> is set.
+    /// </summary>
+    public int? RerankMaxContentLength { get; set; }
+
+    /// <summary>
     /// How a hybrid search fuses the vector and keyword legs. Unset: the hybrid search service chooses it per query.
     /// </summary>
     public Core.Domain.Models.FusionMethod? FusionMethod { get; set; }

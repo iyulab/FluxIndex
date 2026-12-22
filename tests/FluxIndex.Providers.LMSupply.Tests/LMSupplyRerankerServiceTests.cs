@@ -105,6 +105,37 @@ public class LMSupplyRerankerServiceTests
     }
 
     [Fact]
+    public async Task RerankAsync_SendsTheWholeCandidate_AndCutsOnlyWhenTheModelRefusesIt()
+    {
+        var sent = new List<int[]>();
+        var model = Substitute.For<IRerankerModel>();
+        model.RerankAsync(Arg.Any<string>(), Arg.Any<IEnumerable<string>>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var documents = call.Arg<IEnumerable<string>>().ToList();
+                sent.Add(documents.Select(d => d.Length).ToArray());
+                if (documents.Any(d => d.Length > 512))
+                    throw new global::LMSupply.Exceptions.ContextLengthExceededException(617, 512);
+                return new List<RankedResult> { new(1, 0.9f, documents[1]), new(0, 0.1f, documents[0]) };
+            });
+        var service = new LMSupplyRerankerService(model, Substitute.For<ILogger<LMSupplyRerankerService>>());
+        var candidates = new List<RetrievalCandidate>
+        {
+            new() { Id = "long", Content = new string('a', 3_000), InitialRank = 1 },
+            new() { Id = "short", Content = "short", InitialRank = 2 },
+        };
+
+        var results = (await service.RerankAsync("query", candidates, cancellationToken: TestContext.Current.CancellationToken)).ToList();
+
+        results.Select(r => r.Id).Should().Equal("short", "long");
+        results[1].Content.Should().HaveLength(3_000, "only what the model reads is cut");
+        sent.Should().HaveCount(2);
+        sent[0].Should().Equal(3_000, 5);
+        sent[1][0].Should().BeLessThan(512);
+        sent[1][1].Should().Be(5);
+    }
+
+    [Fact]
     public void GetModelInfo_ReturnsLocalModelInfo()
     {
         // Arrange

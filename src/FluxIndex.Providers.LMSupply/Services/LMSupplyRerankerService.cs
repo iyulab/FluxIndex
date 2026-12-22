@@ -1,5 +1,6 @@
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Services.Base;
+using LMSupply.Exceptions;
 using LMSupply.Reranker;
 using Microsoft.Extensions.Logging;
 
@@ -12,6 +13,9 @@ namespace FluxIndex.Providers.LMSupply.Services;
 /// </summary>
 public sealed partial class LMSupplyRerankerService : RerankerBase, IAsyncDisposable, IDisposable, ILazilyLoadedModel
 {
+    // The separators a cross-encoder puts around the query and the candidate.
+    private const int PairOverheadTokens = 8;
+
     private readonly IRerankerModel? _eager;
     private readonly LazyModelHandle<IRerankerModel>? _handle;
     private readonly string _configuredModelId;
@@ -78,7 +82,23 @@ public sealed partial class LMSupplyRerankerService : RerankerBase, IAsyncDispos
     {
         LogReranking(_logger, query.Length, documents.Count, topN);
         var model = await GetModelAsync(cancellationToken).ConfigureAwait(false);
-        var results = await model.RerankAsync(query, documents, topK: topN, cancellationToken: cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<RankedResult> results;
+        try
+        {
+            results = await model.RerankAsync(query, documents, topK: topN, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (ContextLengthExceededException ex)
+        {
+            // TODO(upstream): a GGUF reranker refuses the whole request when one candidate is longer than its context, where
+            // an ONNX one truncates that candidate. Remove when LMSupply truncates both. A token is rarely shorter than one
+            // character, so a pair of this many characters fits.
+            var maxLength = Math.Max(64, ex.MaxContextLength - query.Length - PairOverheadTokens);
+            LogTruncated(_logger, ex, ex.MaxContextLength, maxLength);
+            results = await model.RerankAsync(
+                query, documents.Select(d => TruncateContent(d, maxLength)).ToList(), topK: topN, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         return results.Select(r => (r.OriginalIndex, r.Score));
     }
 
@@ -99,6 +119,9 @@ public sealed partial class LMSupplyRerankerService : RerankerBase, IAsyncDispos
     /// <inheritdoc />
     public ValueTask DisposeAsync() =>
         _eager is not null ? _eager.DisposeAsync() : _handle!.DisposeAsync();
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A candidate is longer than the reranker's {ContextTokens}-token context; reranking the first {MaxCharacters} characters of each. Load the model with a larger MaxSequenceLength to use more")]
+    private static partial void LogTruncated(ILogger logger, Exception exception, int contextTokens, int maxCharacters);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Reranking {DocumentCount} documents for query (length={QueryLength}), topN={TopN}")]
     private static partial void LogReranking(ILogger logger, int queryLength, int documentCount, int topN);

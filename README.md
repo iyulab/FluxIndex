@@ -87,7 +87,9 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   relevant documents below zero, so pick the number for the reranker you registered. Both built-in registrations
   answer between 0 and 1: `AddOpenAICompatibleReranker` takes a `ScoreScale` (`Auto` by default — a response with any
   value outside [0, 1] is read as logits and mapped through a sigmoid; `Logit` / `Probability` say it outright), so a
-  threshold keeps its meaning whether the endpoint is a hosted API or a llama.cpp server.
+  threshold keeps its meaning whether the endpoint is a hosted API or a llama.cpp server. The reranker reads the whole
+  chunk; `SearchOptions.RerankMaxContentLength` (`RerankOptions.MaxContentLength`) cuts each candidate to that many
+  characters when you want to bound latency or cost.
 - **Graph traversal** — `IGraphTraversalService` (`TraverseBfsAsync`, `TraverseDfsAsync`, `FindShortestPathAsync` (BFS),
   `FindStrongestPathAsync` (Dijkstra), `ComputeChunkImportanceAsync` (PageRank-style)). Registered by the builder.
 - **Graph retrieval** — `IGraphChunkRetriever.RetrieveAsync(query, GraphRetrievalOptions)` reads the persisted entity graph

@@ -485,7 +485,7 @@ public interface IReranker
 
 ### 추상 클래스 사용
 
-`RerankerBase`를 상속하면 `RerankCoreAsync()`와 `GetModelInfo()`만 구현하면 됩니다. 후보 content 자르기,
+`RerankerBase`를 상속하면 `RerankCoreAsync()`와 `GetModelInfo()`만 구현하면 됩니다. 후보 content 자르기(`MaxContentLength` 를 지정했을 때만),
 `RerankResult` 변환, `ScoreThreshold` 필터링은 기반 클래스가 합니다:
 
 ```csharp

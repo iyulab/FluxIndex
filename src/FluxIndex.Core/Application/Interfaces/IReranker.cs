@@ -83,9 +83,11 @@ public class RerankOptions
     public bool IncludeExplanation { get; set; }
 
     /// <summary>
-    /// Maximum length of content to consider (for performance)
+    /// Cuts each candidate to this many characters before the model sees it. Null (the default) sends the whole text and
+    /// leaves the limit to the model, which counts tokens. Set it to spend less per search, or for a server that refuses
+    /// input longer than its model takes instead of truncating it.
     /// </summary>
-    public int MaxContentLength { get; set; } = 512;
+    public int? MaxContentLength { get; set; }
 }
 
 /// <summary>
