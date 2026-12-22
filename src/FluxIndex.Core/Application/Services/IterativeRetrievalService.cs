@@ -80,12 +80,23 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
 
             if (action.Equals("retrieve", StringComparison.OrdinalIgnoreCase))
             {
-                var searchResults = await _searchService.SearchAsync(
-                    actionInput,
-                    new HybridSearchOptions { MaxResults = options.MaxDocsPerIteration },
-                    cancellationToken);
+                IReadOnlyList<HybridSearchResult> found = [];
+                string? failure = null;
+                try
+                {
+                    found = (await _searchService.SearchAsync(
+                        actionInput,
+                        new HybridSearchOptions { MaxResults = options.MaxDocsPerIteration },
+                        cancellationToken)).Results;
+                }
+                catch (HybridSearchLegException ex) when (allDocs.Count > 0)
+                {
+                    // The iterations before this one keep what they found.
+                    LogFollowUpSearchFailed(_logger, ex);
+                    failure = ex.Message;
+                }
 
-                foreach (var result in searchResults.Results)
+                foreach (var result in found)
                 {
                     var doc = IterativeSearchResult.FromHybridResult(result);
                     if (options.DeduplicateAcrossIterations && seenDocIds.Contains(doc.ChunkId))
@@ -101,7 +112,7 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
 
                 observation = iterationDocs.Count > 0
                     ? $"Retrieved {iterationDocs.Count} documents. Key content: {SummarizeDocuments(iterationDocs)}"
-                    : "No new relevant documents found.";
+                    : failure is null ? "No new relevant documents found." : $"The search failed: {failure}";
             }
             else if (action.Equals("conclude", StringComparison.OrdinalIgnoreCase))
             {
@@ -386,12 +397,20 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
 
             if (options.RetrievePerSubQuestion)
             {
-                var searchResults = await _searchService.SearchAsync(
-                    subQ.Question,
-                    new HybridSearchOptions { MaxResults = options.MaxDocsPerSubQuestion },
-                    cancellationToken);
+                try
+                {
+                    var searchResults = await _searchService.SearchAsync(
+                        subQ.Question,
+                        new HybridSearchOptions { MaxResults = options.MaxDocsPerSubQuestion },
+                        cancellationToken);
+                    docs = searchResults.Results.Select(IterativeSearchResult.FromHybridResult).ToList();
+                }
+                catch (HybridSearchLegException ex) when (allDocs.Count > 0)
+                {
+                    // The sub-questions before this one keep what they found; this one stays unanswered.
+                    LogFollowUpSearchFailed(_logger, ex);
+                }
 
-                docs = searchResults.Results.Select(IterativeSearchResult.FromHybridResult).ToList();
                 allDocs.AddRange(docs);
 
                 if (options.SynthesizeSubAnswers && _llmService != null && docs.Count != 0)
@@ -664,10 +683,21 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
             foreach (var entity in entitiesToFollow)
             {
                 var entityQuery = $"{entity.Text} {query}";
-                var results = await _searchService.SearchAsync(
-                    entityQuery,
-                    new HybridSearchOptions { MaxResults = options.MaxDocsPerHop / entitiesToFollow.Count },
-                    cancellationToken);
+                HybridSearchResponse results;
+                try
+                {
+                    results = await _searchService.SearchAsync(
+                        entityQuery,
+                        new HybridSearchOptions { MaxResults = options.MaxDocsPerHop / entitiesToFollow.Count },
+                        cancellationToken);
+                }
+                catch (HybridSearchLegException ex)
+                {
+                    // The hops before this one keep what they found.
+                    LogFollowUpSearchFailed(_logger, ex);
+                    reasoningPath.AppendLine(CultureInfo.InvariantCulture, $"Hop {hop}: the search for '{entity.Text}' failed: {ex.Message}");
+                    continue;
+                }
 
                 var entityDocs = results.Results.Select(IterativeSearchResult.FromHybridResult).ToList();
                 hopDocs.AddRange(entityDocs);
@@ -1071,6 +1101,9 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
     #endregion
 
     #region LoggerMessage Definitions
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A follow-up search failed; keeping what the earlier ones found")]
+    private static partial void LogFollowUpSearchFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Starting iterative retrieval for query: {Query}")]
     private static partial void LogIterativeRetrieval8(ILogger logger, string query);

@@ -488,14 +488,21 @@ public partial class CorrectiveRAGService : ICorrectiveRAGService
             FusionMethod = FusionMethod.RelativeScoreFusion
         };
 
-        var results = await _searchService.SearchAsync(
-            transformedQuery,
-            searchOptions,
-            cancellationToken);
+        IReadOnlyList<HybridSearchResult> results;
+        try
+        {
+            results = (await _searchService.SearchAsync(transformedQuery, searchOptions, cancellationToken)).Results;
+        }
+        catch (HybridSearchLegException ex)
+        {
+            // The caller still holds the original documents: no alternative is a poorer answer, not a failed one.
+            LogAlternativeRetrievalFailed(_logger, ex);
+            results = [];
+        }
 
         stopwatch.Stop();
 
-        var documents = results.Results
+        var documents = results
             .Select(r => r.Chunk)
             .Where(c => !originalDocuments.Any(od => od.Id == c.Id))
             .ToList();
@@ -772,6 +779,9 @@ public partial class CorrectiveRAGService : ICorrectiveRAGService
     #endregion
 
     #region LoggerMessage Definitions
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The alternative retrieval failed; keeping the original documents")]
+    private static partial void LogAlternativeRetrievalFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Starting Corrective RAG for query: {Query}")]
     private static partial void LogCorrectiveRAG6(ILogger logger, string query);

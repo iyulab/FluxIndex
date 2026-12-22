@@ -270,7 +270,7 @@ if (response.IsDegraded)
 | Keyword-only context (no embedding service) | vector leg `NotAvailable`, not a failure | the same |
 | A leg answered with no rows | `Completed`, `Count` 0 | the same |
 
-`FusionMethod.Product` and `HarmonicMean` need both text legs, so a failure of either throws. An `ArgumentException` from a
+`FusionMethod.Product` and `HarmonicMean` need both text legs whatever their weights, so a failure of either throws. An `ArgumentException` from a
 leg (a filter it cannot apply) is a caller error and always reaches you as it is. From the SDK,
 `context.Retriever.SearchAsync(query, new SearchOptions { LegFailure = … })` takes the option and its `SearchResponse`
 carries `Legs` and `IsDegraded`; a degraded answer is not cached.

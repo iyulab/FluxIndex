@@ -128,12 +128,13 @@ public class HybridLegReportTests
     }
 
     [Theory]
-    [InlineData(FusionMethod.Product)]
-    [InlineData(FusionMethod.HarmonicMean)]
-    public async Task A_method_that_needs_both_legs_throws_when_one_is_down(FusionMethod method)
+    [InlineData(FusionMethod.Product, 0.5)]
+    [InlineData(FusionMethod.HarmonicMean, 0.5)]
+    [InlineData(FusionMethod.Product, 0)] // these methods read no weight
+    public async Task A_method_that_needs_both_legs_throws_when_one_is_down(FusionMethod method, double keywordWeight)
     {
         FailKeyword();
-        var options = Rrf();
+        var options = Rrf(keyword: keywordWeight);
         options.FusionMethod = method;
 
         await Assert.ThrowsAsync<HybridSearchLegException>(() => Service().SearchAsync("q", options, Ct));
@@ -162,6 +163,21 @@ public class HybridLegReportTests
         Assert.Contains(response.Results, r => r.Chunk.Id == "v1");
         var vector = Assert.Single(response.Legs, l => l.Leg == HybridLeg.Vector);
         Assert.Equal((HybridLegStatus.Failed, 1), (vector.Status, vector.Count));
+    }
+
+    [Fact]
+    public async Task A_vector_search_that_found_nothing_answered_even_when_the_search_for_prior_documents_failed()
+    {
+        var calls = 0;
+        _vectorStore.SearchAsync(Arg.Any<float[]>(), Arg.Any<int>(), Arg.Any<float>(), Arg.Any<Dictionary<string, object>?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++calls == 1 ? [] : throw new InvalidOperationException("store offline"));
+        var options = Rrf(vector: 1, keyword: 0);
+        options.DocumentPriors = new Dictionary<string, double> { ["doc-elsewhere"] = 1 };
+
+        var response = await Service().SearchAsync("q", options, Ct);
+
+        Assert.True(response.IsDegraded);
+        Assert.Equal(0, response.Legs[0].Count);
     }
 
     [Fact]

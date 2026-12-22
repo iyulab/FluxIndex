@@ -135,7 +135,7 @@ public partial class HybridSearchService : IHybridSearchService
                 // The leg's own rows stand when only the extra search failed.
                 if (pullReport.Status == HybridLegStatus.Completed)
                     vectorResults = pulled;
-                vectorReport = pullReport with { Count = vectorResults.Count };
+                vectorReport = pullReport with { Count = vectorResults.Count, Answered = true };
             }
 
             IReadOnlyList<HybridLegReport> legs = graphReport is null

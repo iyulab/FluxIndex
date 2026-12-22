@@ -95,6 +95,12 @@ public class AdaptiveSearchResult
     /// </summary>
     public SearchStrategy SelectedStrategy { get; set; }
 
+    /// <summary>
+    /// True when a leg of the search failed (an embedding endpoint that is down, a locked keyword index) and
+    /// <see cref="Documents"/> come from what was left, by the same strategy or by a fallback. Such a result is not cached.
+    /// </summary>
+    public bool IsDegraded { get; set; }
+
     /// <summary>쿼리 분석 결과</summary>
     public QueryAnalysis QueryAnalysis { get; set; } = new();
 

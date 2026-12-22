@@ -52,6 +52,12 @@ public sealed record HybridLegReport(HybridLeg Leg, HybridLegStatus Status, int 
     /// </summary>
     [JsonIgnore]
     public Exception? Exception { get; init; }
+
+    /// <summary>
+    /// Whether the leg's own search ran: it completed, or only an extra step after it failed. A count of zero does not say
+    /// which, because a search can find nothing.
+    /// </summary>
+    internal bool Answered { get; init; } = Status == HybridLegStatus.Completed;
 }
 
 /// <summary>

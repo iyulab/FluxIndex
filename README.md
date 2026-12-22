@@ -28,7 +28,8 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   `context.AdaptiveSearchAsync(query)` (registered by the builder; `AdaptiveSearchWithStrategyAsync` forces a strategy).
   It runs `DirectVector`, `KeywordOnly`, `Hybrid`, `MultiQuery` or `TwoStage`; a forced strategy outside that set runs as
   `Hybrid`. `AdaptiveSearchResult.UsedStrategy` is the strategy that produced the results (after any fallback),
-  `SelectedStrategy` the one chosen before it ran.
+  `SelectedStrategy` the one chosen before it ran. When a strategy loses the leg it needs, a fallback answers and
+  `IsDegraded` is `true`; the search throws only when no strategy can answer.
 - **Any `Microsoft.Extensions.AI` embedding generator** — builder `UseEmbeddingGenerator(documents, queries)` (or
   `services.AddEmbeddingGeneratorEmbedding(queriesServiceKey)` in DI) takes an `IEmbeddingGenerator<string, Embedding<float>>`
   — OpenAI, Azure OpenAI, Ollama, LMSupply, IronHive — with no `IEmbeddingService` to write. The query side of an

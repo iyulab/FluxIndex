@@ -74,6 +74,13 @@ public class SmallToBigOptions
     public int MaxResults { get; set; } = 10;
 
     /// <summary>
+    /// What the search for the precise chunks does when one of its legs fails
+    /// (<see cref="HybridSearchOptions.LegFailure"/>). The result list has no place to report it, so use
+    /// <see cref="LegFailureMode.Throw"/> to learn of it.
+    /// </summary>
+    public LegFailureMode LegFailure { get; set; }
+
+    /// <summary>
     /// 최소 관련성 점수
     /// </summary>
     public double MinRelevanceScore { get; set; } = 0.1;

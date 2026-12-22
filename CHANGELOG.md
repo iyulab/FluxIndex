@@ -8,8 +8,8 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ## [Unreleased]
 
 ### Added
-- **Hybrid search says which legs answered.** `HybridSearchResponse.Legs` reports each leg as `Completed`, `Failed` (with its exception) or `NotAvailable` and how many rows it gave; `IsDegraded` is `true` when one failed. The SDK's `SearchResponse` and `BatchHybridSearchResult` carry the same.
-- **`LegFailure = LegFailureMode.Throw`** on `HybridSearchOptions` and the SDK's `SearchOptions` fails the search with `HybridSearchLegException` when any leg fails. The default, `Degrade`, answers from the other legs.
+- **Hybrid search says which legs answered.** `HybridSearchResponse.Legs` reports each leg as `Completed`, `Failed` (with its exception) or `NotAvailable` and how many rows it gave; `IsDegraded` is `true` when one failed. The SDK's `SearchResponse` and `BatchHybridSearchResult` carry the same, and `AdaptiveSearchResult.IsDegraded` says it for adaptive search, which falls back to another strategy when the selected one loses its leg.
+- **`LegFailure = LegFailureMode.Throw`** on `HybridSearchOptions`, `SmallToBigOptions` and the SDK's `SearchOptions` fails the search with `HybridSearchLegException` when any leg fails. The default, `Degrade`, answers from the other legs.
 - **`SearchOptions.RerankMaxContentLength`** sets how many characters of each candidate the reranker reads.
 
 ### Changed
@@ -17,16 +17,18 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 - **Breaking: a hybrid search throws `HybridSearchLegException` when no leg that carries weight could answer.** It returned an empty list, which read as "nothing matches". **Migration**: catch it where an outage was treated as no results.
 - **Breaking: an `ArgumentException` from the vector leg reaches the caller**, as one from the keyword leg already did.
 - **Breaking: the Qdrant hybrid service degrades when one leg fails**, like the default one; it threw before. **Migration**: set `LegFailure = LegFailureMode.Throw` to keep that.
-- **Breaking: a reranker reads the whole chunk.** `RerankOptions.MaxContentLength` is `int?` and unset by default; it was 512 characters, so everything after that never counted. Scores and order change for longer chunks, and a hosted reranker bills for the longer input. **Migration**: set it to 512 to keep the old behaviour.
+- **Breaking: a reranker reads the whole chunk.** `RerankOptions.MaxContentLength` is `int?` and unset by default; it was 512 characters, so everything after that never counted. Scores and order change for longer chunks, a hosted reranker bills for the longer input, and a server that rejects long input instead of cutting it fails the search. **Migration**: set `RerankMaxContentLength` (or `MaxContentLength`) to 512 to keep the old behaviour, or to what your server accepts.
 - **Breaking by observation: `PostgreSQLOptions.HnswIterativeScan` defaults to `RelaxedOrder`.** The previous default, `StrictOrder`, drops every row a later scan round finds nearer than one already returned: with `topK` 50 over 3,000 vectors it returned 867 of the 1,000 nearest rows, and `RelaxedOrder` returns 996. Results are still in distance order. **Migration**: none needed; set `StrictOrder` to keep the old result sets.
 - **Breaking by observation: a metadata filter matches a chunk whose metadata holds a list when any element of the list matches.** A filter `["tags"] = "sdk"` now finds a chunk stored with `["tags"] = new[] { "api", "sdk" }` in every vector store; only the keyword leg did, so hybrid search returned such a chunk from one leg and dropped it from the other. **Migration**: `DeleteByFilterAsync` follows the same rule and deletes those chunks too - review a filter you delete by if its key can hold a list. On Qdrant, store the chunks again: a list was written as the name of its .NET type.
+
+- **Breaking: the SQLite store throws when its text search fails** (`HybridSearchAsync`, `TextSearchAsync`). It returned no text matches, so vector rows alone passed for the whole hybrid answer. A query without words still finds nothing.
 
 ### Removed
 - **Breaking: `EnablePhraseSearch`** on `KeywordSearchOptions` and `SparseSearchOptions`. Nothing read it: setting it changed no result. **Migration**: delete the assignment.
 
 ### Fixed
 - **A hybrid answer with a failed leg is not cached**, so the results of an outage are not served after it ends.
-- **The local reranker no longer fails a search when a candidate is longer than its model reads**; it cuts the candidates and logs a warning.
+- **The local reranker no longer fails a search when a candidate is longer than its model reads**; it cuts the candidates until they fit and logs a warning.
 - **Qdrant filters match boolean metadata.** `true` was stored as `True` and compared with `true`, so such a filter found nothing. Points written before need to be stored again. Metadata lists also read back as lists of strings.
 - **The keyword index sees the elements of a list that comes back from a store as JSON**, in metadata and in filters.
 - **A PostgreSQL store in a schema other than `public` starts again.** The tables were created through the connection's `search_path` and looked up in `public`, so the second start failed with `42P07: relation "vectors" already exists`, and columns added by a later version were not.

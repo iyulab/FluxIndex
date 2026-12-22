@@ -61,16 +61,17 @@ public static partial class HybridLegs
             HybridLeg.Keyword => fusion.SparseWeight > 0,
             _ => fusion.GraphWeight > 0,
         };
-        var weighted = legs.Where(Weighs).ToList();
-        var answering = weighted.Count > 0 ? weighted : legs;
+        bool Unanswered()
+        {
+            // Product and HarmonicMean keep only rows both text legs found, whatever the weights: one of them down leaves nothing.
+            if (!HybridFusion.AcceptsGraphLeg(fusion.Method))
+                return legs.Any(leg => leg.Status == HybridLegStatus.Failed && !leg.Answered);
 
-        // Product and HarmonicMean keep only rows both text legs found: one of them down leaves nothing.
-        var needsEvery = !HybridFusion.AcceptsGraphLeg(fusion.Method);
+            var weighted = legs.Where(Weighs).ToList();
+            return !(weighted.Count > 0 ? weighted : legs).Any(leg => leg.Answered);
+        }
 
-        // A vector leg whose extra search for prior documents failed still answered (its count is not zero).
-        static bool Answered(HybridLegReport leg) => leg.Status == HybridLegStatus.Completed || leg.Count > 0;
-
-        if (mode == LegFailureMode.Throw || (needsEvery ? !answering.All(Answered) : !answering.Any(Answered)))
+        if (mode == LegFailureMode.Throw || Unanswered())
             throw new HybridSearchLegException(legs);
     }
 

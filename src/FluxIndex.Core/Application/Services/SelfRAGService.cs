@@ -91,7 +91,18 @@ public partial class SelfRAGService : ISelfRAGService
 
                 // Perform search
                 var iterationStart = Stopwatch.StartNew();
-                var searchResults = await ExecuteSearchAsync(currentQuery, strategy, opts, searchToken);
+                IEnumerable<Document> searchResults;
+                try
+                {
+                    searchResults = await ExecuteSearchAsync(currentQuery, strategy, opts, searchToken);
+                }
+                catch (HybridSearchLegException ex) when (iterations.Count > 0)
+                {
+                    // The refined search could not be answered; what the iterations before it found still stands.
+                    LogRefinedSearchFailed(_logger, ex, i + 1);
+                    result.TerminationReason = $"Search failed in iteration {i + 1}: {ex.Message}";
+                    break;
+                }
                 iterationStart.Stop();
 
                 // Assess quality
@@ -903,6 +914,9 @@ public partial class SelfRAGService : ISelfRAGService
     #endregion
 
     #region LoggerMessage Definitions
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The search of iteration {Iteration} failed; returning what the earlier ones found")]
+    private static partial void LogRefinedSearchFailed(ILogger logger, Exception exception, int iteration);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Starting iteration {Iteration} with query: {Query}")]
     private static partial void LogSelfRAG7(ILogger logger, int iteration, string query);

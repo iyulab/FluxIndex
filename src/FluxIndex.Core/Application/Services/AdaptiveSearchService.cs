@@ -1,11 +1,13 @@
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Domain.Entities;
+using FluxIndex.Core.Domain.Models;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Globalization;
@@ -231,7 +233,7 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
 
             // 4. 검색 실행 (Fallback 전략 포함)
             var searchStopwatch = Stopwatch.StartNew();
-            var (searchResults, executedStrategy) = await ExecuteSearchWithFallback(query, strategy, options, strategyReasons, searchToken);
+            var (searchResults, executedStrategy, isDegraded) = await ExecuteSearchWithFallback(query, strategy, options, strategyReasons, searchToken);
             searchStopwatch.Stop();
 
             // 5. A/B 테스트 처리
@@ -249,6 +251,7 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
                 Documents = searchResults,
                 UsedStrategy = executedStrategy,
                 SelectedStrategy = selectedStrategy,
+                IsDegraded = isDegraded,
                 QueryAnalysis = queryAnalysis,
                 Performance = new SearchPerformanceMetrics
                 {
@@ -276,8 +279,8 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
                 }
             };
 
-            // 7. 캐시 저장
-            if (options.UseCache)
+            // 7. 캐시 저장 — not a degraded result: it would outlive the failure
+            if (options.UseCache && !isDegraded)
             {
                 if (_semanticCache != null && result.Performance.ResultCount > 0)
                 {
@@ -497,9 +500,10 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
     /// <summary>
     /// Fallback 전략을 적용한 검색 실행
     /// Vector → Hybrid → Keyword 순차 시도로 Zero-Result 방지.
-    /// Returns the documents and the strategy that produced them.
+    /// Returns the documents, the strategy that produced them and whether a leg failed on the way. A strategy that lost its
+    /// only leg is one more reason to fall back; when no fallback can answer either, its exception reaches the caller.
     /// </summary>
-    private async Task<(IEnumerable<Document> Documents, SearchStrategy Executed)> ExecuteSearchWithFallback(
+    private async Task<(IEnumerable<Document> Documents, SearchStrategy Executed, bool IsDegraded)> ExecuteSearchWithFallback(
         string query,
         SearchStrategy primaryStrategy,
         AdaptiveSearchOptions options,
@@ -507,15 +511,30 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         CancellationToken cancellationToken)
     {
         // 1차 시도: 주 전략으로 검색
-        var results = await ExecuteSearchWithStrategy(query, primaryStrategy, options, cancellationToken);
-        var resultCount = results.Count();
+        IReadOnlyList<Document> results = [];
+        var executed = primaryStrategy;
+        var isDegraded = false;
+        HybridSearchLegException? outage = null;
+        try
+        {
+            (results, isDegraded) = await ExecuteSearchWithStrategy(query, primaryStrategy, options, cancellationToken);
+        }
+        catch (HybridSearchLegException ex)
+        {
+            LogFallbackStrategyFailed(_logger, ex, primaryStrategy);
+            strategyReasons.Add($"{primaryStrategy} failed: {ex.Message}");
+            outage = ex;
+            isDegraded = true;
+        }
+
+        var resultCount = results.Count;
 
         // 결과가 충분하면 반환
         int minResults = Math.Max(1, options.MaxResults / 3); // 최소 목표: MaxResults의 1/3
         if (resultCount >= minResults)
         {
             LogPrimaryStrategySuccess(_logger, primaryStrategy, resultCount);
-            return (results, primaryStrategy);
+            return (results, primaryStrategy, isDegraded);
         }
 
         LogPrimaryStrategyInsufficient(_logger, primaryStrategy, resultCount, minResults);
@@ -529,22 +548,33 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
             {
                 LogFallbackAttempt(_logger, fallbackStrategy);
 
-                var fallbackResults = await ExecuteSearchWithStrategy(query, fallbackStrategy, options, cancellationToken);
-                var fallbackCount = fallbackResults.Count();
+                var (fallbackResults, fallbackDegraded) = await ExecuteSearchWithStrategy(query, fallbackStrategy, options, cancellationToken);
+                var fallbackCount = fallbackResults.Count;
+                isDegraded |= fallbackDegraded;
+                if (outage is not null)
+                {
+                    // It could answer where the selected strategy could not, even if it found nothing.
+                    executed = fallbackStrategy;
+                    outage = null;
+                }
 
                 if (fallbackCount > resultCount)
                 {
                     LogFallbackSuccess(_logger, fallbackStrategy, fallbackCount);
 
                     strategyReasons.Add($"Fallback 적용: {primaryStrategy} → {fallbackStrategy} ({resultCount} → {fallbackCount}개)");
-                    return (fallbackResults, fallbackStrategy);
+                    return (fallbackResults, fallbackStrategy, isDegraded);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 LogFallbackStrategyFailed(_logger, ex, fallbackStrategy);
+                isDegraded |= ex is HybridSearchLegException;
             }
         }
+
+        if (outage is not null)
+            ExceptionDispatchInfo.Throw(outage);
 
         // 3차 시도: Zero-Result 방지 - minScore 완화하여 재시도
         if (resultCount == 0 && options.MinScore > 0.0)
@@ -559,21 +589,22 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
                 ForceStrategy = SearchStrategy.Hybrid // 하이브리드로 강제
             };
 
-            var relaxedResults = await ExecuteHybridSearch(query, relaxedOptions, cancellationToken);
-            if (relaxedResults.Any())
+            var (relaxedResults, relaxedDegraded) = await ExecuteHybridSearch(query, relaxedOptions, cancellationToken);
+            isDegraded |= relaxedDegraded;
+            if (relaxedResults.Count != 0)
             {
                 strategyReasons.Add($"Zero-Result 방지: minScore 완화 ({options.MinScore:F2} → 0.0)");
-                var relaxedCount = relaxedResults.Count();
+                var relaxedCount = relaxedResults.Count;
                 if (_logger.IsEnabled(LogLevel.Information))
                     LogZeroResultPrevented(_logger, relaxedCount);
-                return (relaxedResults, SearchStrategy.Hybrid);
+                return (relaxedResults, SearchStrategy.Hybrid, isDegraded);
             }
         }
 
         // 모든 시도 실패: 원본 결과 반환 (빈 결과 포함)
         LogAllFallbacksFailed(_logger, resultCount);
         strategyReasons.Add($"Fallback 실패: {resultCount}개 결과만 반환");
-        return (results, primaryStrategy);
+        return (results, executed, isDegraded);
     }
 
     /// <summary>
@@ -615,7 +646,7 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         };
     }
 
-    private async Task<IEnumerable<Document>> ExecuteSearchWithStrategy(
+    private async Task<(IReadOnlyList<Document> Documents, bool IsDegraded)> ExecuteSearchWithStrategy(
         string query,
         SearchStrategy strategy,
         AdaptiveSearchOptions options,
@@ -633,7 +664,7 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         };
     }
 
-    private async Task<IEnumerable<Document>> ExecuteVectorSearch(
+    private async Task<(IReadOnlyList<Document> Documents, bool IsDegraded)> ExecuteVectorSearch(
         string query,
         AdaptiveSearchOptions options,
         CancellationToken cancellationToken)
@@ -646,10 +677,10 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         };
 
         var results = await _hybridSearchService.SearchAsync(query, hybridOptions, cancellationToken);
-        return results.Results.Select(r => CreateDocumentFromChunk(r.Chunk));
+        return ([.. results.Results.Select(r => CreateDocumentFromChunk(r.Chunk))], results.IsDegraded);
     }
 
-    private async Task<IEnumerable<Document>> ExecuteKeywordSearch(
+    private async Task<(IReadOnlyList<Document> Documents, bool IsDegraded)> ExecuteKeywordSearch(
         string query,
         AdaptiveSearchOptions options,
         CancellationToken cancellationToken)
@@ -662,10 +693,10 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         };
 
         var results = await _hybridSearchService.SearchAsync(query, hybridOptions, cancellationToken);
-        return results.Results.Select(r => CreateDocumentFromChunk(r.Chunk));
+        return ([.. results.Results.Select(r => CreateDocumentFromChunk(r.Chunk))], results.IsDegraded);
     }
 
-    private async Task<IEnumerable<Document>> ExecuteHybridSearch(
+    private async Task<(IReadOnlyList<Document> Documents, bool IsDegraded)> ExecuteHybridSearch(
         string query,
         AdaptiveSearchOptions options,
         CancellationToken cancellationToken)
@@ -697,10 +728,10 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         }
 
         var results = await _hybridSearchService.SearchAsync(query, hybridOptions, cancellationToken);
-        return results.Results.Select(r => CreateDocumentFromChunk(r.Chunk));
+        return ([.. results.Results.Select(r => CreateDocumentFromChunk(r.Chunk))], results.IsDegraded);
     }
 
-    private async Task<IEnumerable<Document>> ExecuteMultiQuerySearch(
+    private async Task<(IReadOnlyList<Document> Documents, bool IsDegraded)> ExecuteMultiQuerySearch(
         string query,
         AdaptiveSearchOptions options,
         CancellationToken cancellationToken)
@@ -708,21 +739,23 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         // 다중 쿼리 확장: 원본 쿼리의 변형들로 검색
         var expandedQueries = GenerateQueryExpansions(query);
         var allResults = new List<Document>();
+        var isDegraded = false;
 
         foreach (var expandedQuery in expandedQueries.Take(3))
         {
-            var results = await ExecuteHybridSearch(expandedQuery, options, cancellationToken);
+            var (results, degraded) = await ExecuteHybridSearch(expandedQuery, options, cancellationToken);
             allResults.AddRange(results);
+            isDegraded |= degraded;
         }
 
         // 중복 제거 및 스코어 기반 정렬
-        return allResults
+        return ([.. allResults
             .GroupBy(d => d.Id)
             .Select(g => g.First())
-            .Take(options.MaxResults);
+            .Take(options.MaxResults)], isDegraded);
     }
 
-    private async Task<IEnumerable<Document>> ExecuteTwoStageSearch(
+    private async Task<(IReadOnlyList<Document> Documents, bool IsDegraded)> ExecuteTwoStageSearch(
         string query,
         AdaptiveSearchOptions options,
         CancellationToken cancellationToken)
@@ -732,13 +765,15 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         {
             MaxResults = Math.Min(options.MaxResults * 2, 20),
             EnableAdaptiveWindowing = true,
-            EnableSemanticExpansion = true
+            EnableSemanticExpansion = true,
+            // It cannot report a failed leg, so it fails and the Hybrid fallback, which can, answers.
+            LegFailure = LegFailureMode.Throw
         };
 
         var smallToBigResults = await _smallToBigRetriever.SearchAsync(query, smallToBigOptions, cancellationToken);
 
         // 2단계: 확장된 컨텍스트로 재검색 (현재는 결과 그대로 반환)
-        return smallToBigResults.Select(r => CreateDocumentFromChunk(r.PrimaryChunk)).Take(options.MaxResults);
+        return ([.. smallToBigResults.Select(r => CreateDocumentFromChunk(r.PrimaryChunk)).Take(options.MaxResults)], false);
     }
 
     private static Document CreateDocumentFromChunk(FluxIndex.Core.Domain.Models.CacheDocumentChunk chunk)
@@ -799,7 +834,7 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         try
         {
             // 대안 전략으로도 검색 수행
-            var alternativeResults = await ExecuteSearchWithStrategy(query, alternativeStrategy, options, cancellationToken);
+            var (alternativeResults, _) = await ExecuteSearchWithStrategy(query, alternativeStrategy, options, cancellationToken);
 
             return new ABTestInfo
             {
