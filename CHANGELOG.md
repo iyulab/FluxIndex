@@ -7,6 +7,13 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+### Changed
+- **Breaking by observation: a metadata filter matches a chunk whose metadata holds a list when any element of the list matches.** A filter `["tags"] = "sdk"` now finds a chunk stored with `["tags"] = new[] { "api", "sdk" }` in every vector store; only the keyword leg did, so hybrid search returned such a chunk from one leg and dropped it from the other. **Migration**: `DeleteByFilterAsync` follows the same rule and deletes those chunks too - review a filter you delete by if its key can hold a list. On Qdrant, store the chunks again: a list was written as the name of its .NET type.
+
+### Fixed
+- **Qdrant filters match boolean metadata.** `true` was stored as `True` and compared with `true`, so such a filter found nothing. Points written before need to be stored again. Metadata lists also read back as lists of strings.
+- **The keyword index sees the elements of a list that comes back from a store as JSON**, in metadata and in filters.
+
 ### Dependencies
 - Re-pinned sibling package(s) `FluxGuard.Remote` 0.30.0 -> 0.32.0, `LMSupply.Embedder` 0.144.0 -> 0.145.0, `LMSupply.Generator` 0.144.0 -> 0.145.0, `LMSupply.Reranker` 0.144.0 -> 0.145.0.
   LMSupply 0.145.0 retired the model aliases `fast`, `quality`, `large` and `xlarge`: a `ModelId` that names one now fails to

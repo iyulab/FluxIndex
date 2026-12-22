@@ -267,6 +267,22 @@ public abstract partial class VectorStoreBase : IVectorStore
         return await StoreCoreAsync(chunk, cancellationToken);
     }
 
+    /// <summary>
+    /// What <see cref="StoreAsync"/> does before it writes, for a store that writes <paramref name="chunks"/> itself: validates
+    /// each chunk, prepares its metadata and checks the bound embedding identity.
+    /// </summary>
+    protected async Task PrepareToStoreAsync(IEnumerable<DocumentChunk> chunks, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(chunks);
+        foreach (var chunk in chunks)
+        {
+            ValidateChunk(chunk);
+            PrepareMetadata(chunk);
+        }
+
+        await VerifyIdentityAsync(cancellationToken);
+    }
+
     /// <inheritdoc />
     /// <remarks>
     /// Default implementation processes chunks sequentially.
@@ -369,7 +385,8 @@ public abstract partial class VectorStoreBase : IVectorStore
     /// <see cref="FilterKeys.DocumentId"/> compares the document id, every other entry an equal
     /// (ordinal string, JSON-normalized) metadata value. A collection-valued filter entry
     /// matches when the value equals ANY of its elements (see
-    /// <see cref="ExpandFilterValue"/>). Shared by search post-filtering and
+    /// <see cref="ExpandFilterValue"/>), and a collection-valued metadata value matches when ANY of
+    /// its elements does (see <see cref="MetadataElements"/>). Shared by search post-filtering and
     /// <see cref="DeleteByFilterAsync"/> so both agree on match semantics.
     /// <para>
     /// This overload expands the filter on every call. Matching more than one row against the same
@@ -472,6 +489,21 @@ public abstract partial class VectorStoreBase : IVectorStore
     private static ArgumentException EmptyFilterCollection(string key) => new(
         $"Filter '{key}' is an empty collection - its match semantics are ambiguous. " +
         "Pass at least one value, or omit the key to not filter on it.");
+
+    /// <summary>
+    /// The elements of a collection-valued metadata value (an array, a list, a JSON array), or null when the value is a
+    /// scalar or an object. A chunk whose metadata holds several values for a key matches a filter naming any of them, in
+    /// every store and in the keyword index.
+    /// </summary>
+    public static IReadOnlyList<object?>? MetadataElements(object? value) => value switch
+    {
+        null or string or System.Collections.IDictionary => null,
+        System.Text.Json.JsonElement json => json.ValueKind == System.Text.Json.JsonValueKind.Array
+            ? [.. json.EnumerateArray().Select(item => (object?)item)]
+            : null,
+        System.Collections.IEnumerable collection => [.. collection.Cast<object?>()],
+        _ => null,
+    };
 
     /// <summary>
     /// Normalizes a metadata/filter value to its JSON text representation so that values compare

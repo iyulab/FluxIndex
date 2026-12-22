@@ -28,7 +28,9 @@ internal static class MetadataPredicateBuilder
     /// <summary>
     /// Builds the predicate for <paramref name="filters"/> against <typeparamref name="TEntity"/>.
     /// </summary>
-    /// <param name="filters">Filter contract values; a collection matches ANY of its elements.</param>
+    /// <param name="filters">
+    /// Filter contract values; a collection matches ANY of its elements, and so does a collection stored in the metadata.
+    /// </param>
     /// <param name="metadata">Selects the entity's jsonb metadata column.</param>
     /// <param name="documentId">
     /// Selects the entity's document id column, which a <see cref="FilterKeys.DocumentId"/> entry
@@ -47,7 +49,6 @@ internal static class MetadataPredicateBuilder
         var documentIdAccess = new ParameterReplaceVisitor(documentId.Parameters[0], parameter).Visit(documentId.Body)!;
 
         Expression? predicate = null;
-        var scalars = new Dictionary<string, object?>();
 
         foreach (var (key, value) in filters)
         {
@@ -66,27 +67,18 @@ internal static class MetadataPredicateBuilder
                 continue;
             }
 
-            var rawAlternatives = EnumerateRawAlternatives(value);
-            if (rawAlternatives is null)
-            {
-                scalars[key] = value;
-                continue;
-            }
-
+            // jsonb containment does not look inside a nested array for a scalar ({"k":["a"]} does not contain {"k":"a"}),
+            // so a metadata value that is itself a list needs its own fragment. Both use the same GIN index.
             Expression? keyPredicate = null;
-            foreach (var raw in rawAlternatives)
+            foreach (var raw in VectorStoreBase.MetadataElements(value) ?? [value])
             {
-                var branch = ContainsJson(metadataAccess, new Dictionary<string, object?> { [key] = raw });
+                var branch = Expression.OrElse(
+                    ContainsJson(metadataAccess, new Dictionary<string, object?> { [key] = raw }),
+                    ContainsJson(metadataAccess, new Dictionary<string, object?> { [key] = new[] { raw } }));
                 keyPredicate = keyPredicate is null ? branch : Expression.OrElse(keyPredicate, branch);
             }
 
             predicate = predicate is null ? keyPredicate : Expression.AndAlso(predicate, keyPredicate!);
-        }
-
-        if (scalars.Count > 0)
-        {
-            var scalarPredicate = ContainsJson(metadataAccess, scalars);
-            predicate = predicate is null ? scalarPredicate : Expression.AndAlso(predicate, scalarPredicate);
         }
 
         return Expression.Lambda<Func<TEntity, bool>>(predicate!, parameter);
@@ -105,34 +97,6 @@ internal static class MetadataPredicateBuilder
             m => EF.Functions.JsonContains(m, json);
 
         return new ParameterReplaceVisitor(template.Parameters[0], metadataAccess).Visit(template.Body)!;
-    }
-
-    /// <summary>
-    /// Returns the raw elements of a collection-typed filter value, or null when the value is a
-    /// scalar. Values are NOT normalized to strings here — jsonb containment must compare against
-    /// the natively-typed JSON stored in the metadata column.
-    /// </summary>
-    private static List<object?>? EnumerateRawAlternatives(object? value)
-    {
-        switch (value)
-        {
-            case string or bool or null:
-                return null;
-            case System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Array } je:
-                var fromJson = new List<object?>();
-                foreach (var item in je.EnumerateArray())
-                    fromJson.Add(item);
-                return fromJson;
-            case System.Text.Json.JsonElement:
-                return null;
-            case System.Collections.IEnumerable enumerable:
-                var raw = new List<object?>();
-                foreach (var item in enumerable)
-                    raw.Add(item);
-                return raw;
-            default:
-                return null;
-        }
     }
 
     private sealed class ParameterReplaceVisitor(ParameterExpression from, Expression to) : ExpressionVisitor

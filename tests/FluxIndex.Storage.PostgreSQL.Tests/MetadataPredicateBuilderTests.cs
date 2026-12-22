@@ -12,7 +12,7 @@ namespace FluxIndex.Storage.PostgreSQL.Tests;
 public class MetadataPredicateBuilderTests
 {
     [Fact]
-    public void ScalarFilters_ProduceSingleContainmentCall()
+    public void ScalarFilter_ChecksTheValueAndAListHoldingIt()
     {
         var predicate = PostgreSQLVectorStore.BuildMetadataPredicate(new Dictionary<string, object>
         {
@@ -20,10 +20,10 @@ public class MetadataPredicateBuilderTests
             ["flag"] = true
         });
 
-        // Both scalars collapse into one serialized containment check — no boolean operators.
-        CountNodes(predicate.Body, ExpressionType.OrElse).Should().Be(0);
-        CountNodes(predicate.Body, ExpressionType.AndAlso).Should().Be(0);
-        CountNodes(predicate.Body, ExpressionType.Call).Should().Be(1);
+        // Per key: the metadata value is the filter's value, or a list that holds it.
+        CountNodes(predicate.Body, ExpressionType.OrElse).Should().Be(2);
+        CountNodes(predicate.Body, ExpressionType.AndAlso).Should().Be(1);
+        CountNodes(predicate.Body, ExpressionType.Call).Should().Be(4);
     }
 
     [Fact]
@@ -34,9 +34,9 @@ public class MetadataPredicateBuilderTests
             ["tag"] = new List<string> { "h1", "h2", "h3" }
         });
 
-        // 3 alternatives → 2 OrElse nodes, 3 containment calls.
-        CountNodes(predicate.Body, ExpressionType.OrElse).Should().Be(2);
-        CountNodes(predicate.Body, ExpressionType.Call).Should().Be(3);
+        // 3 alternatives, two containment calls each.
+        CountNodes(predicate.Body, ExpressionType.OrElse).Should().Be(5);
+        CountNodes(predicate.Body, ExpressionType.Call).Should().Be(6);
     }
 
     [Fact]
@@ -49,8 +49,8 @@ public class MetadataPredicateBuilderTests
         });
 
         CountNodes(predicate.Body, ExpressionType.AndAlso).Should().Be(1);
-        CountNodes(predicate.Body, ExpressionType.OrElse).Should().Be(1);
-        CountNodes(predicate.Body, ExpressionType.Call).Should().Be(3);
+        CountNodes(predicate.Body, ExpressionType.OrElse).Should().Be(4);
+        CountNodes(predicate.Body, ExpressionType.Call).Should().Be(6);
     }
 
     [Fact]
@@ -77,8 +77,8 @@ public class MetadataPredicateBuilderTests
         });
 
         CountNodes(predicate.Body, ExpressionType.AndAlso).Should().Be(1);
-        CountNodes(predicate.Body, ExpressionType.OrElse).Should().Be(0);
-        CountNodes(predicate.Body, ExpressionType.Call).Should().Be(2, "one column membership test and one jsonb containment");
+        CountNodes(predicate.Body, ExpressionType.OrElse).Should().Be(1);
+        CountNodes(predicate.Body, ExpressionType.Call).Should().Be(3, "one column membership test, and jsonb containment of the value and of a list holding it");
     }
 
     [Fact]

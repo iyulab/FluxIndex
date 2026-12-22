@@ -607,7 +607,7 @@ var options = new SearchOptions
     MetadataFilters = new Dictionary<string, object>
     {
         ["category"] = "technical",
-        ["tag"] = new[] { "api", "sdk" }   // a collection matches any of its elements
+        ["tag"] = new[] { "api", "sdk" }   // a collection matches any of its elements (and so does a collection stored in the metadata)
     }
 };
 

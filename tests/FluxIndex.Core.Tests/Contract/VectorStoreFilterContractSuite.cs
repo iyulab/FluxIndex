@@ -73,6 +73,32 @@ public abstract class VectorStoreFilterContractSuite
     }
 
     [Fact]
+    public async Task CollectionMetadata_MatchesWhenAnyElementDoes()
+    {
+        var store = await CreateStoreAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var tagged = CreateChunk("doc-1", "ws-a");
+        tagged.Metadata!["tags"] = new[] { "api", "sdk" };
+        tagged.Metadata["years"] = new List<int> { 2024, 2025 };
+        var other = CreateChunk("doc-2", "ws-a");
+        other.Metadata!["tags"] = new[] { "ui" };
+        var scalar = CreateChunk("doc-3", "ws-a");
+        scalar.Metadata!["tags"] = "sdk";
+        await store.StoreAsync(tagged, ct);
+        await store.StoreAsync(other, ct);
+        await store.StoreAsync(scalar, ct);
+
+        Assert.Equal(["doc-1", "doc-3"], await FindAsync("tags", "sdk"));
+        Assert.Equal(["doc-1", "doc-2"], await FindAsync("tags", new[] { "api", "ui" }));
+        Assert.Equal(["doc-1"], await FindAsync("years", 2025));
+        Assert.Empty(await FindAsync("tags", "ap"));
+
+        async Task<List<string>> FindAsync(string key, object value) =>
+            [.. (await store.SearchAsync(QueryVector(), topK: 10, minScore: -1f, filters: new Dictionary<string, object> { [key] = value }, cancellationToken: ct))
+                .Select(r => r.DocumentId).Order(StringComparer.Ordinal)];
+    }
+
+    [Fact]
     public async Task CollectionFilter_NoElementMatches_ReturnsEmpty()
     {
         var store = await CreateStoreAsync();

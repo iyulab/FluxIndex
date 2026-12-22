@@ -491,6 +491,27 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
         return validChunks.Select(c => c.Id);
     }
 
+    /// <summary>
+    /// A metadata value as payload: the text a filter compares, or a list of them for a collection, so that a filter naming
+    /// one element matches it (Qdrant matches a keyword against each element of an array).
+    /// </summary>
+    internal static Value ToPayloadValue(object? value)
+    {
+        if (VectorStoreBase.MetadataElements(value) is not { } elements)
+            return VectorStoreBase.NormalizeFilterValue(value) ?? string.Empty;
+
+        var list = new ListValue();
+        foreach (var element in elements)
+            list.Values.Add(VectorStoreBase.NormalizeFilterValue(element) ?? string.Empty);
+        return new Value { ListValue = list };
+    }
+
+    /// <summary>The metadata value <see cref="ToPayloadValue"/> stored: a string, or a list of strings.</summary>
+    internal static object FromPayloadValue(Value value) =>
+        value.KindCase == Value.KindOneofCase.ListValue
+            ? value.ListValue.Values.Select(element => element.StringValue).ToList()
+            : value.StringValue;
+
     private PointStruct CreatePointFromChunk(DocumentChunk chunk)
     {
         // A chunk stored without an id gets one here and reads it back from the returned ids, the
@@ -521,7 +542,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
         {
             foreach (var meta in MetadataHelper.ForStorage(chunk))
             {
-                payload[$"meta_{meta.Key}"] = meta.Value?.ToString() ?? string.Empty;
+                payload[$"meta_{meta.Key}"] = ToPayloadValue(meta.Value);
             }
         }
 
@@ -718,7 +739,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
         foreach (var kv in payload.Where(p => p.Key.StartsWith("meta_", StringComparison.Ordinal)))
         {
             var key = kv.Key[5..]; // Remove "meta_" prefix
-            chunk.Metadata[key] = GetPayloadString(payload, kv.Key);
+            chunk.Metadata[key] = FromPayloadValue(kv.Value);
         }
 
         // Include standard fields in metadata for consumer apps (RAG source citation)
@@ -884,7 +905,7 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
         foreach (var kv in payload.Where(p => p.Key.StartsWith("meta_", StringComparison.Ordinal)))
         {
             var key = kv.Key[5..];
-            chunk.Metadata[key] = GetPayloadString(payload, kv.Key);
+            chunk.Metadata[key] = FromPayloadValue(kv.Value);
         }
 
         // Include standard fields in metadata for consumer apps (RAG source citation)
@@ -1079,17 +1100,17 @@ public partial class QdrantVectorStore : IVectorStore, IAsyncDisposable, IDispos
             payload[ChunkIdPayloadKey] = newId;
             payload["document_id"] = newDocumentId;
 
-            // Metadata lives in meta_-prefixed string fields (see CreatePointFromChunk); rewrite it through the shared
+            // Metadata lives in meta_-prefixed string and string-list fields (see CreatePointFromChunk); rewrite it through the shared
             // rules and write it back in the same form.
             var metadata = payload
                 .Where(kv => kv.Key.StartsWith("meta_", StringComparison.Ordinal))
-                .ToDictionary(kv => kv.Key[5..], kv => (object)GetPayloadString(point.Payload, kv.Key));
+                .ToDictionary(kv => kv.Key[5..], kv => FromPayloadValue(kv.Value));
             var rewritten = DocumentReassignment.RewriteMetadata(
                 metadata, oldDocumentId, newDocumentId, newId, metadataUpdates);
             foreach (var key in metadata.Keys)
                 payload.Remove($"meta_{key}");
             foreach (var (key, value) in rewritten)
-                payload[$"meta_{key}"] = value?.ToString() ?? string.Empty;
+                payload[$"meta_{key}"] = ToPayloadValue(value);
 
             moved.Add(new PointStruct
             {

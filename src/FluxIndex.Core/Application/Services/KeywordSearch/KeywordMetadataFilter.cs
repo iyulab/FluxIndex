@@ -1,5 +1,5 @@
 using FluxIndex.Core.Application.Interfaces;
-using System.Collections;
+using FluxIndex.Core.Application.Services.Base;
 using System.Globalization;
 using System.Text.Json;
 
@@ -87,10 +87,10 @@ public static class KeywordMetadataFilter
     /// </summary>
     public static bool TryExpand(object? value, out IReadOnlyList<string> accepted)
     {
-        if (value is not null and not string and IEnumerable enumerable)
+        if (VectorStoreBase.MetadataElements(value) is { } elements)
         {
             var values = new List<string>();
-            foreach (var item in enumerable)
+            foreach (var item in elements)
             {
                 if (TryFormat(item, out var formattedItem))
                     values.Add(formattedItem);
@@ -164,9 +164,10 @@ public static class KeywordMetadataFilter
 
             // A collection becomes several rows, so a chunk tagged with many values for one key
             // matches a filter naming any of them - the storage-side half of match-any.
-            if (value is not null and not string and IEnumerable enumerable)
+            // MetadataElements covers a JSON array too: metadata read back from a store arrives as one.
+            if (VectorStoreBase.MetadataElements(value) is { } elements)
             {
-                foreach (var item in enumerable)
+                foreach (var item in elements)
                 {
                     if (TryFormat(item, out var formattedItem))
                         yield return (key, formattedItem);

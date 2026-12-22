@@ -10,7 +10,7 @@ namespace FluxIndex.Core.Application.Services.Base;
 /// <para>
 /// Match semantics are exactly <see cref="VectorStoreBase.MatchesMetadataFilter"/>'s — keys
 /// AND-combine, a collection-valued entry matches when the metadata value equals ANY of its
-/// elements — because this type composes the same
+/// elements, a collection-valued metadata value matches when ANY of its elements does — because this type composes the same
 /// <see cref="VectorStoreBase.ExpandFilterValue"/> and
 /// <see cref="VectorStoreBase.NormalizeFilterValue"/> rather than restating them.
 /// </para>
@@ -105,21 +105,23 @@ public sealed class MetadataFilterMatcher
     {
         foreach (var (key, alternatives, allowsNull) in _entries)
         {
-            string? normalized;
             if (string.Equals(key, FilterKeys.DocumentId, StringComparison.Ordinal))
             {
-                normalized = string.IsNullOrEmpty(documentId) ? null : documentId;
-            }
-            else
-            {
-                if (metadata is null || !metadata.TryGetValue(key, out var metaValue))
+                if (!Accepts(string.IsNullOrEmpty(documentId) ? null : documentId))
                     return false;
-
-                normalized = VectorStoreBase.NormalizeFilterValue(metaValue);
+                continue;
             }
 
-            if (normalized is null ? !allowsNull : !alternatives.Contains(normalized))
+            if (metadata is null || !metadata.TryGetValue(key, out var metaValue))
                 return false;
+
+            var matched = VectorStoreBase.MetadataElements(metaValue) is { } elements
+                ? elements.Any(element => Accepts(VectorStoreBase.NormalizeFilterValue(element)))
+                : Accepts(VectorStoreBase.NormalizeFilterValue(metaValue));
+            if (!matched)
+                return false;
+
+            bool Accepts(string? normalized) => normalized is null ? allowsNull : alternatives.Contains(normalized);
         }
 
         return true;
