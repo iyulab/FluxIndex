@@ -30,7 +30,7 @@ public class AdaptiveSearchExecutedStrategyTests
             .Returns(call =>
             {
                 _hybridCalls.Add((call.Arg<string>(), call.Arg<HybridSearchOptions>()));
-                return (IReadOnlyList<HybridSearchResult>)[Hit()];
+                return new HybridSearchResponse { Results = [Hit()] };
             });
         _smallToBig.SearchAsync(Arg.Any<string>(), Arg.Any<SmallToBigOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
@@ -154,8 +154,8 @@ public class AdaptiveSearchExecutedStrategyTests
         // DirectVector finds nothing; the fallback chain's Hybrid finds a hit and its results are returned.
         _hybrid.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<HybridSearchOptions>().SparseWeight == 0.0f
-                ? (IReadOnlyList<HybridSearchResult>)[]
-                : [Hit()]);
+                ? new HybridSearchResponse()
+                : new HybridSearchResponse { Results = [Hit()] });
         _analyzer.AnalyzeAsync(Query, Arg.Any<CancellationToken>()).Returns(new QueryAnalysis { ConfidenceScore = 0.5 });
 
         var result = await Service().SearchAsync(Query, Options(SearchStrategy.DirectVector), TestContext.Current.CancellationToken);

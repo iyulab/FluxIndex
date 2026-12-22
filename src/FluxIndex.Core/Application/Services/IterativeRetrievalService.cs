@@ -85,7 +85,7 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
                     new HybridSearchOptions { MaxResults = options.MaxDocsPerIteration },
                     cancellationToken);
 
-                foreach (var result in searchResults)
+                foreach (var result in searchResults.Results)
                 {
                     var doc = IterativeSearchResult.FromHybridResult(result);
                     if (options.DeduplicateAcrossIterations && seenDocIds.Contains(doc.ChunkId))
@@ -391,7 +391,7 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
                     new HybridSearchOptions { MaxResults = options.MaxDocsPerSubQuestion },
                     cancellationToken);
 
-                docs = searchResults.Select(IterativeSearchResult.FromHybridResult).ToList();
+                docs = searchResults.Results.Select(IterativeSearchResult.FromHybridResult).ToList();
                 allDocs.AddRange(docs);
 
                 if (options.SynthesizeSubAnswers && _llmService != null && docs.Count != 0)
@@ -619,7 +619,7 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
             new HybridSearchOptions { MaxResults = options.MaxDocsPerHop },
             cancellationToken);
 
-        var initialDocs = initialResults.Select(IterativeSearchResult.FromHybridResult).ToList();
+        var initialDocs = initialResults.Results.Select(IterativeSearchResult.FromHybridResult).ToList();
         allDocs.AddRange(initialDocs);
 
         // Extract entities from initial results
@@ -669,7 +669,7 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
                     new HybridSearchOptions { MaxResults = options.MaxDocsPerHop / entitiesToFollow.Count },
                     cancellationToken);
 
-                var entityDocs = results.Select(IterativeSearchResult.FromHybridResult).ToList();
+                var entityDocs = results.Results.Select(IterativeSearchResult.FromHybridResult).ToList();
                 hopDocs.AddRange(entityDocs);
 
                 // Extract more entities
@@ -987,7 +987,7 @@ public partial class IterativeRetrievalService : IIterativeRetrievalService
                         query,
                         new HybridSearchOptions { MaxResults = 5 },
                         cancellationToken);
-                    var docs = results.Select(IterativeSearchResult.FromHybridResult).ToList();
+                    var docs = results.Results.Select(IterativeSearchResult.FromHybridResult).ToList();
                     return (docs, $"Retrieved {docs.Count} documents", docs.Count != 0);
 
                 case RetrievalTool.QueryReformulation:

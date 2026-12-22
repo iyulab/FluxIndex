@@ -70,8 +70,8 @@ public class HybridSearchDocumentPriorTests
         var ct = TestContext.Current.CancellationToken;
         var service = await CreateServiceAsync(ct);
 
-        var without = await service.SearchAsync("q", Options(method, null), ct);
-        var with = await service.SearchAsync("q", Options(method, new Dictionary<string, double> { ["doc-09"] = 1.0 }), ct);
+        var without = (await service.SearchAsync("q", Options(method, null), ct)).Results;
+        var with = (await service.SearchAsync("q", Options(method, new Dictionary<string, double> { ["doc-09"] = 1.0 }), ct)).Results;
 
         DocumentIds(without).Should().NotContain("doc-09");
         DocumentIds(with).Should().Contain("doc-09");
@@ -91,7 +91,7 @@ public class HybridSearchDocumentPriorTests
         var options = Options(method, new Dictionary<string, double> { ["doc-00"] = -1.0 });
         options.PriorWeight = 1.5;
         options.VectorOptions.MaxResults = 4;
-        var results = await service.SearchAsync("q", options, ct);
+        var results = (await service.SearchAsync("q", options, ct)).Results;
 
         DocumentIds(results).Should().Equal("doc-01", "doc-02", "doc-03");
     }
@@ -104,7 +104,7 @@ public class HybridSearchDocumentPriorTests
 
         var options = Options(FusionMethod.RRF, new Dictionary<string, double> { ["doc-11"] = 1.0 });
         options.Filters = new Dictionary<string, object> { ["tenant"] = "alpha" };
-        var results = await service.SearchAsync("q", options, ct);
+        var results = (await service.SearchAsync("q", options, ct)).Results;
 
         DocumentIds(results).Should().NotContain("doc-11");
     }
@@ -120,7 +120,7 @@ public class HybridSearchDocumentPriorTests
         {
             [FilterKeys.DocumentId] = new[] { "doc-00", "doc-01", "doc-02", "doc-03", "doc-09" },
         };
-        var results = await service.SearchAsync("q", options, ct);
+        var results = (await service.SearchAsync("q", options, ct)).Results;
 
         DocumentIds(results).Should().Contain("doc-09").And.NotContain("doc-08");
     }
@@ -133,7 +133,7 @@ public class HybridSearchDocumentPriorTests
 
         var options = Options(FusionMethod.RRF, new Dictionary<string, double> { ["doc-02"] = 0.5 });
         options.PriorWeight = 2.0;
-        var results = await service.SearchAsync("q", options, ct);
+        var results = (await service.SearchAsync("q", options, ct)).Results;
 
         var unit = 1.0 / (results[0].Fusion.RrfK + 1);
         var boosted = results.Single(r => r.Chunk.DocumentId == "doc-02");
@@ -149,8 +149,8 @@ public class HybridSearchDocumentPriorTests
         var ct = TestContext.Current.CancellationToken;
         var service = await CreateServiceAsync(ct);
 
-        var none = await service.SearchAsync("q", Options(FusionMethod.RRF, null), ct);
-        var empty = await service.SearchAsync("q", Options(FusionMethod.RRF, new Dictionary<string, double>()), ct);
+        var none = (await service.SearchAsync("q", Options(FusionMethod.RRF, null), ct)).Results;
+        var empty = (await service.SearchAsync("q", Options(FusionMethod.RRF, new Dictionary<string, double>()), ct)).Results;
 
         empty.Select(r => (r.Chunk.Id, r.FusedScore)).Should().Equal(none.Select(r => (r.Chunk.Id, r.FusedScore)));
         none.Should().OnlyContain(r => r.PriorContribution == 0);

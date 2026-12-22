@@ -13,6 +13,16 @@ public class SearchResponse
     public int TotalResults { get; set; }
     public TimeSpan SearchTime { get; set; }
     public Dictionary<string, object> Metadata { get; set; } = new();
+
+    /// <summary>
+    /// What each leg of a hybrid search did: completed, failed or not available, and how many candidates it found. Empty for
+    /// a vector-only search, whose failure is an exception. Check <see cref="IsDegraded"/> before you read few results as
+    /// "nothing else matches".
+    /// </summary>
+    public IReadOnlyList<Core.Domain.Models.HybridLegReport> Legs { get; set; } = [];
+
+    /// <summary>True when a leg failed and <see cref="Results"/> come from the legs that were left.</summary>
+    public bool IsDegraded => Legs.Any(leg => leg.Status == Core.Domain.Models.HybridLegStatus.Failed);
 }
 
 /// <summary>
@@ -93,6 +103,12 @@ public class SearchOptions
     public int? RerankCandidateCount { get; set; }
 
     /// <summary>
+    /// Cuts each candidate to this many characters before the reranker sees it. Null (the default) sends the whole chunk
+    /// and leaves the limit to the reranker's model. Read only when <see cref="UseReranker"/> is set.
+    /// </summary>
+    public int? RerankMaxContentLength { get; set; }
+
+    /// <summary>
     /// Weight of the vector leg when the search runs hybrid. Unset: the hybrid search service chooses it per query.
     /// </summary>
     public float? VectorWeight { get; set; }
@@ -103,12 +119,6 @@ public class SearchOptions
     public float? KeywordWeight { get; set; }
 
     /// <summary>
-    /// Cuts each candidate to this many characters before the reranker sees it. Null (the default) sends the whole chunk
-    /// and leaves the limit to the reranker's model. Read only when <see cref="UseReranker"/> is set.
-    /// </summary>
-    public int? RerankMaxContentLength { get; set; }
-
-    /// <summary>
     /// How a hybrid search fuses the vector and keyword legs. Unset: the hybrid search service chooses it per query.
     /// </summary>
     public Core.Domain.Models.FusionMethod? FusionMethod { get; set; }
@@ -117,4 +127,11 @@ public class SearchOptions
     /// The <c>k</c> constant of reciprocal rank fusion. Unset keeps the service default (60).
     /// </summary>
     public double? RrfK { get; set; }
+
+    /// <summary>
+    /// What a hybrid search does when one of its legs fails: answer from the other and report it in
+    /// <see cref="SearchResponse.Legs"/> (the default), or throw
+    /// <see cref="Core.Domain.Models.HybridSearchLegException"/>. When no leg that carries weight is left it throws either way.
+    /// </summary>
+    public Core.Domain.Models.LegFailureMode LegFailure { get; set; }
 }

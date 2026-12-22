@@ -537,12 +537,13 @@ public partial class Retriever
             : null;
 
         List<SearchResult> results;
+        IReadOnlyList<HybridLegReport> legs = [];
 
         // Hybrid search when enabled
         if (useHybridSearch && _hybridSearchService != null)
         {
             LogHybridSearchActivated(_logger, query);
-            results = await HybridSearchResolvedAsync(query, options, fetchCount, cancellationToken);
+            (results, legs) = await HybridSearchResolvedAsync(query, options, fetchCount, cancellationToken);
         }
         // Default: Vector-only search
         else
@@ -590,6 +591,7 @@ public partial class Retriever
             Results = results,
             TotalResults = results.Count,
             SearchTime = DateTime.UtcNow - startTime,
+            Legs = legs,
             Metadata = new Dictionary<string, object>
             {
                 ["reranked"] = options.UseReranker,
@@ -604,9 +606,10 @@ public partial class Retriever
     /// The unguarded hybrid core of <see cref="SearchAsync(string, SearchOptions?, CancellationToken)"/>: the fused results
     /// before the retrieval guard and the reranker, read from and stored in the search cache like the vector path's
     /// (<see cref="RetrieverOptions.CacheDuration"/>, invalidated by every indexer write). The key carries the filter's scope
-    /// (<see cref="Core.Application.Interfaces.FilterScope"/>), so a scoped search is cached per scope.
+    /// (<see cref="Core.Application.Interfaces.FilterScope"/>), so a scoped search is cached per scope. An answer
+    /// with a failed leg is not stored: the outage would outlive itself by the cache duration.
     /// </summary>
-    private async Task<List<SearchResult>> HybridSearchResolvedAsync(
+    private async Task<(List<SearchResult> Results, IReadOnlyList<HybridLegReport> Legs)> HybridSearchResolvedAsync(
         string query,
         SearchOptions options,
         int fetchCount,
@@ -618,11 +621,11 @@ public partial class Retriever
         {
             var generation = await SearchCacheKeys.CurrentGenerationAsync(_cacheService, cancellationToken);
             cacheKey = SearchCacheKeys.HybridSearch(generation, query, fetchCount, options);
-            var cached = await _cacheService.GetAsync<List<SearchResult>>(cacheKey, cancellationToken);
+            var cached = await _cacheService.GetAsync<CachedHybridSearch>(cacheKey, cancellationToken);
             if (cached != null)
             {
                 LogCacheHit(_logger, query);
-                return cached;
+                return (cached.Results, cached.Legs);
             }
         }
 
@@ -630,11 +633,13 @@ public partial class Retriever
         hybridOptions.MaxResults = fetchCount;
         // The hybrid service reads the same store: bind it to the current identity first.
         _ = VectorStore;
-        var hybridResults = await _hybridSearchService!.SearchAsync(query, hybridOptions, cancellationToken);
+        var hybrid = await _hybridSearchService!.SearchAsync(query, hybridOptions, cancellationToken);
 
-        WarnIfSparseLegContributedNothing(hybridResults, query);
+        // A failed leg has been logged and is reported; only a silent one needs the hint.
+        if (!hybrid.IsDegraded)
+            WarnIfSparseLegContributedNothing(hybrid.Results, query);
 
-        var results = hybridResults.Select(r =>
+        var results = hybrid.Results.Select(r =>
         {
             var metadata = r.Chunk.Metadata ?? new();
             EnsureStandardMetadata(metadata, r.Chunk.ChunkIndex, r.Chunk.TotalChunks, r.Chunk.TokenCount);
@@ -651,10 +656,21 @@ public partial class Retriever
             };
         }).ToList();
 
-        if (_cacheService != null && cacheKey != null && results.Count != 0)
-            await _cacheService.SetAsync(cacheKey, results, _options.CacheDuration, cancellationToken);
+        if (_cacheService != null && cacheKey != null && results.Count != 0 && !hybrid.IsDegraded)
+        {
+            await _cacheService.SetAsync(
+                cacheKey, new CachedHybridSearch { Results = results, Legs = [.. hybrid.Legs] }, _options.CacheDuration, cancellationToken);
+        }
 
-        return results;
+        return (results, hybrid.Legs);
+    }
+
+    /// <summary>A hybrid search as it is cached. A distributed cache serializes it.</summary>
+    internal sealed class CachedHybridSearch
+    {
+        public List<SearchResult> Results { get; set; } = [];
+
+        public List<HybridLegReport> Legs { get; set; } = [];
     }
 
     /// <summary>

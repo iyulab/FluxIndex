@@ -646,7 +646,7 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         };
 
         var results = await _hybridSearchService.SearchAsync(query, hybridOptions, cancellationToken);
-        return results.Select(r => CreateDocumentFromChunk(r.Chunk));
+        return results.Results.Select(r => CreateDocumentFromChunk(r.Chunk));
     }
 
     private async Task<IEnumerable<Document>> ExecuteKeywordSearch(
@@ -662,7 +662,7 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         };
 
         var results = await _hybridSearchService.SearchAsync(query, hybridOptions, cancellationToken);
-        return results.Select(r => CreateDocumentFromChunk(r.Chunk));
+        return results.Results.Select(r => CreateDocumentFromChunk(r.Chunk));
     }
 
     private async Task<IEnumerable<Document>> ExecuteHybridSearch(
@@ -697,7 +697,7 @@ public partial class AdaptiveSearchService : IAdaptiveSearchService
         }
 
         var results = await _hybridSearchService.SearchAsync(query, hybridOptions, cancellationToken);
-        return results.Select(r => CreateDocumentFromChunk(r.Chunk));
+        return results.Results.Select(r => CreateDocumentFromChunk(r.Chunk));
     }
 
     private async Task<IEnumerable<Document>> ExecuteMultiQuerySearch(

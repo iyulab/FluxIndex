@@ -223,8 +223,9 @@ var options = new HybridSearchOptions
     VectorWeight = 0.7,
     SparseWeight = 0.3
 };
-var results = await hybridSearch.SearchAsync(query, options);
-// results[0].Fusion == AppliedFusion(WeightedSum, 0.7, 0.3, RrfK: 60, SelectedBy: Caller)
+var response = await hybridSearch.SearchAsync(query, options);
+// response.Results — the rows; response.Legs — what each leg did
+// response.Fusion == AppliedFusion(WeightedSum, 0.7, 0.3, RrfK: 60, SelectedBy: Caller)
 ```
 
 Leave any of the three unset (null) and the service chooses it per query — Dynamic Alpha Tuning when
@@ -241,8 +242,38 @@ on (since 0.93.0 — before, it fell back to the heuristic without saying so). `
 `HybridSearchOptions.TimeoutMs` bounds the whole search (fusion selection, both legs, fusion): past it the call throws
 `TimeoutException` instead of returning what an interrupted leg left behind. Zero or less (the default) sets no limit;
 cancelling your own token still throws `OperationCanceledException`. The vector leg's similarity metric is the store's,
-fixed when its table or collection is created; keyword knobs (term expansion, phrase search, BM25 `K1`/`B`) live on
+fixed when its table or collection is created; keyword knobs (term expansion, BM25 `K1`/`B`) live on
 `SparseOptions`.
+
+**When a leg fails.** The vector, keyword and graph legs run side by side, and one can fail while the others answer (an
+embedding endpoint that is down, a keyword index that is locked). The response says so:
+
+```csharp
+using FluxIndex.Core.Domain.Models;  // HybridSearchOptions, LegFailureMode, HybridLegStatus
+
+var response = await hybridSearch.SearchAsync(query, new HybridSearchOptions
+{
+    LegFailure = LegFailureMode.Degrade   // the default; Throw fails the search instead
+});
+
+if (response.IsDegraded)
+{
+    foreach (var leg in response.Legs.Where(l => l.Status == HybridLegStatus.Failed))
+        Console.WriteLine($"{leg.Leg}: {leg.Exception?.Message}");
+}
+```
+
+| Situation | `Degrade` (default) | `Throw` |
+|---|---|---|
+| One leg failed, another weighted leg answered | results of the rest, `IsDegraded` is `true` | `HybridSearchLegException` |
+| No leg that carries weight answered | `HybridSearchLegException` | `HybridSearchLegException` |
+| Keyword-only context (no embedding service) | vector leg `NotAvailable`, not a failure | the same |
+| A leg answered with no rows | `Completed`, `Count` 0 | the same |
+
+`FusionMethod.Product` and `HarmonicMean` need both text legs, so a failure of either throws. An `ArgumentException` from a
+leg (a filter it cannot apply) is a caller error and always reaches you as it is. From the SDK,
+`context.Retriever.SearchAsync(query, new SearchOptions { LegFailure = … })` takes the option and its `SearchResponse`
+carries `Legs` and `IsDegraded`; a degraded answer is not cached.
 
 **SDK options that are read, and where.** `Indexer.IndexDocumentAsync(string content, …)` is the only
 path on which the SDK splits text: it uses the builder's `IndexerOptions.ChunkSize`/`ChunkOverlap`

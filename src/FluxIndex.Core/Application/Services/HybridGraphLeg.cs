@@ -9,7 +9,7 @@ namespace FluxIndex.Core.Application.Services;
 /// <see cref="IHybridSearchService"/> so the leg behaves the same whichever service is registered — the same reason
 /// <see cref="HybridFusion"/> is shared.
 /// </summary>
-public static partial class HybridGraphLeg
+public static class HybridGraphLeg
 {
     /// <summary>
     /// Fits the fusion a service resolved to the graph leg. With the leg off, returns <paramref name="fusion"/> unchanged.
@@ -52,11 +52,10 @@ public static partial class HybridGraphLeg
 
     /// <summary>
     /// Runs the graph leg: the retriever under the leg's options, scoped by <see cref="HybridSearchOptions.EffectiveGraphFilters"/>,
-    /// fetching <c>max(leg MaxResults, search MaxResults)</c>. Empty when the leg is off. A backend failure degrades the leg
-    /// to empty, as the other legs do; a malformed scope or option (<see cref="ArgumentException"/>) and cancellation of
-    /// <paramref name="cancellationToken"/> reach the caller.
+    /// fetching <c>max(leg MaxResults, search MaxResults)</c>. No rows and no report when the leg is off. A failure is reported
+    /// as <see cref="HybridLegs.RunAsync"/> reports the other legs'.
     /// </summary>
-    public static async Task<IReadOnlyList<GraphChunkHit>> RunAsync(
+    public static async Task<(IReadOnlyList<GraphChunkHit> Rows, HybridLegReport? Report)> RunAsync(
         IGraphChunkRetriever? retriever,
         string query,
         HybridSearchOptions options,
@@ -67,7 +66,7 @@ public static partial class HybridGraphLeg
         ArgumentNullException.ThrowIfNull(logger);
 
         if (options.GraphOptions is not { } graph || retriever is null)
-            return [];
+            return ([], null);
 
         var retrieval = graph with
         {
@@ -75,23 +74,7 @@ public static partial class HybridGraphLeg
             MaxResults = Math.Max(graph.MaxResults, options.MaxResults),
         };
 
-        try
-        {
-            return await retriever.RetrieveAsync(query, retrieval, cancellationToken);
-        }
-        catch (ArgumentException)
-        {
-            // A malformed scope is the caller's error: degrading would answer a scoped query without its graph leg and
-            // report success. Same rule as the keyword leg.
-            throw;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            LogGraphLegFailed(logger, ex);
-            return [];
-        }
+        return await HybridLegs.RunAsync(
+            HybridLeg.Graph, ct => retriever.RetrieveAsync(query, retrieval, ct), logger, cancellationToken).ConfigureAwait(false);
     }
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Graph leg failed, returning empty results")]
-    private static partial void LogGraphLegFailed(ILogger logger, Exception exception);
 }

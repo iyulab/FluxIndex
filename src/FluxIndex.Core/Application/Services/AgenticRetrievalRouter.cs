@@ -883,7 +883,7 @@ public partial class AgenticRetrievalRouter : IAgenticRetrievalRouter
                     };
 
                     var results = await _hybridSearchService.SearchAsync(query, options, cancellationToken);
-                    documents = results.Select((r, i) => new RoutedDocument
+                    documents = results.Results.Select((r, i) => new RoutedDocument
                     {
                         Chunk = r.Chunk,
                         RelevanceScore = r.FusedScore,

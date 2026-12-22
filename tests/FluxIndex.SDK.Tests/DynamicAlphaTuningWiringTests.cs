@@ -24,8 +24,8 @@ public sealed class DynamicAlphaTuningWiringTests : IDisposable
 
         using var scope = context.ServiceProvider.CreateScope();
         var hybrid = scope.ServiceProvider.GetRequiredService<IHybridSearchService>();
-        var results = await hybrid.SearchAsync(
-            "battery update", new HybridSearchOptions { EnableDynamicAlphaTuning = true }, Ct);
+        var results = (await hybrid.SearchAsync(
+            "battery update", new HybridSearchOptions { EnableDynamicAlphaTuning = true }, Ct)).Results;
 
         results.Should().NotBeEmpty();
         results.Should().AllSatisfy(r => r.Fusion.SelectedBy.Should().Be(FusionSelection.DynamicAlphaTuning));

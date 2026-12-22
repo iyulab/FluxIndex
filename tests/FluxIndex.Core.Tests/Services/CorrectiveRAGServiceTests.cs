@@ -48,7 +48,7 @@ public class CorrectiveRAGServiceTests
         _mockSearchService.SearchAsync(
                 Arg.Any<string>(),
                 Arg.Any<HybridSearchOptions>(),
-                Arg.Any<CancellationToken>()).Returns(CreateDefaultHybridResults(5));
+                Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = CreateDefaultHybridResults(5) });
 
         _mockEmbeddingService.GenerateEmbeddingAsync(
                 Arg.Any<string>(),
@@ -200,7 +200,7 @@ public class CorrectiveRAGServiceTests
             .Returns(async call =>
             {
                 await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());
-                return (IReadOnlyList<HybridSearchResult>)[];
+                return new HybridSearchResponse();
             });
 
         var act = () => _service.RetrieveWithCorrectionAsync(
@@ -216,7 +216,7 @@ public class CorrectiveRAGServiceTests
             .Returns(async call =>
             {
                 await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());
-                return (IReadOnlyList<HybridSearchResult>)[];
+                return new HybridSearchResponse();
             });
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         cts.CancelAfter(TimeSpan.FromMilliseconds(50));
@@ -539,7 +539,7 @@ public class CorrectiveRAGServiceTests
     public async Task PerformAlternativeRetrievalAsync_SearchFails_Throws()
     {
         _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>())
-            .Returns<IReadOnlyList<HybridSearchResult>>(_ => throw new InvalidOperationException("index offline"));
+            .Returns<HybridSearchResponse>(_ => throw new InvalidOperationException("index offline"));
 
         var act = () => _service.PerformAlternativeRetrievalAsync(
             "test query", [CreateDocumentChunk("doc-1", "content")], TestContext.Current.CancellationToken);
@@ -552,7 +552,7 @@ public class CorrectiveRAGServiceTests
     public async Task RetrieveWithCorrectionAsync_SearchFails_Throws()
     {
         _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>())
-            .Returns<IReadOnlyList<HybridSearchResult>>(_ => throw new InvalidOperationException("index offline"));
+            .Returns<HybridSearchResponse>(_ => throw new InvalidOperationException("index offline"));
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => _service.RetrieveWithCorrectionAsync("test query", cancellationToken: TestContext.Current.CancellationToken));
@@ -655,7 +655,7 @@ public class CorrectiveRAGServiceTests
         _mockSearchService.SearchAsync(
                 Arg.Any<string>(),
                 Arg.Any<HybridSearchOptions>(),
-                Arg.Any<CancellationToken>()).Returns(CreateHighRelevanceResults());
+                Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = CreateHighRelevanceResults() });
 
         var service = CreateService();
 
@@ -675,7 +675,7 @@ public class CorrectiveRAGServiceTests
         _mockSearchService.SearchAsync(
                 Arg.Any<string>(),
                 Arg.Any<HybridSearchOptions>(),
-                Arg.Any<CancellationToken>()).Returns(CreateLowRelevanceResults());
+                Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = CreateLowRelevanceResults() });
 
         var service = CreateService();
 
@@ -762,7 +762,7 @@ public class CorrectiveRAGServiceTests
         _mockSearchService.SearchAsync(
                 Arg.Any<string>(),
                 Arg.Any<HybridSearchOptions>(),
-                Arg.Any<CancellationToken>()).Returns(new List<HybridSearchResult>());
+                Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = new List<HybridSearchResult>() });
 
         var service = CreateService();
 

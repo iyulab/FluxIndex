@@ -22,10 +22,10 @@ public class ContextRagSecurityTests
     {
         var hybrid = Substitute.For<IHybridSearchService>();
         hybrid.SearchAsync(Arg.Any<string>(), Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions?>(), Arg.Any<CancellationToken>())
-            .Returns([new HybridSearchResult { Chunk = Clean() }, new HybridSearchResult { Chunk = Poisoned() }]);
+            .Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = [new HybridSearchResult { Chunk = Clean() }, new HybridSearchResult { Chunk = Poisoned() }] });
         var context = CreateContext(new IndirectInjectionDetector(), hybridSearchService: hybrid);
 
-        var results = await context.HybridSearchV2Async("find documents", cancellationToken: TestContext.Current.CancellationToken);
+        var results = (await context.HybridSearchV2Async("find documents", cancellationToken: TestContext.Current.CancellationToken)).Results;
 
         Assert.Equal(["chunk-clean"], results.Select(r => r.Chunk.Id));
     }
@@ -35,10 +35,10 @@ public class ContextRagSecurityTests
     {
         var hybrid = Substitute.For<IHybridSearchService>();
         hybrid.SearchAsync(Arg.Any<string>(), Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions?>(), Arg.Any<CancellationToken>())
-            .Returns([new HybridSearchResult { Chunk = Clean() }, new HybridSearchResult { Chunk = Poisoned() }]);
+            .Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = [new HybridSearchResult { Chunk = Clean() }, new HybridSearchResult { Chunk = Poisoned() }] });
         var context = CreateContext(ragSecurityPipeline: null, hybridSearchService: hybrid);
 
-        var results = await context.HybridSearchV2Async("find documents", cancellationToken: TestContext.Current.CancellationToken);
+        var results = (await context.HybridSearchV2Async("find documents", cancellationToken: TestContext.Current.CancellationToken)).Results;
 
         Assert.Equal(2, results.Count);
     }

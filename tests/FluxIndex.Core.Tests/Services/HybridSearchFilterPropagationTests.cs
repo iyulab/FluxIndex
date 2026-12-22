@@ -171,7 +171,7 @@ public class HybridSearchFilterPropagationTests
         var service = new HybridSearchService(
             vectorStore, keyword, embeddingService, NullLogger<HybridSearchService>.Instance);
 
-        var results = await service.SearchAsync("report", new HybridSearchOptions(), TestContext.Current.CancellationToken);
+        var results = (await service.SearchAsync("report", new HybridSearchOptions(), TestContext.Current.CancellationToken)).Results;
 
         results.Should().NotBeEmpty("the vector leg still answered");
     }

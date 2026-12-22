@@ -308,7 +308,7 @@ reranker — turn on the graph leg of `IHybridSearchService`. It reads the graph
 ```csharp
 using FluxIndex.Core.Domain.Models;   // HybridSearchOptions, GraphLegOptions, SearchSource
 
-var results = await hybridSearch.SearchAsync("which suppliers does Acme share with Globex?", new HybridSearchOptions
+var response = await hybridSearch.SearchAsync("which suppliers does Acme share with Globex?", new HybridSearchOptions
 {
     MaxResults = 20,
     Filters = new Dictionary<string, object> { ["tenant"] = "tenant-7" },   // scopes all three legs
@@ -320,7 +320,7 @@ var results = await hybridSearch.SearchAsync("which suppliers does Acme share wi
     },
 }, ct);
 
-foreach (var row in results.Where(r => r.Source.HasFlag(SearchSource.Graph)))
+foreach (var row in response.Results.Where(r => r.Source.HasFlag(SearchSource.Graph)))
     Console.WriteLine($"{row.Chunk.Id}: graph rank {row.GraphRank}, score {row.GraphScore}");
 ```
 

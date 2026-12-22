@@ -15,8 +15,12 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   index replaces the in-memory BM25 leg. Qdrant's native hybrid: `AddQdrantWithHybridSearch`. Fusion: set
   `HybridSearchOptions.FusionMethod`/`VectorWeight`/`SparseWeight` (from the SDK: `SearchOptions.FusionMethod`/`VectorWeight`/
   `KeywordWeight`/`RrfK` on `Retriever.SearchAsync`) and they are used as given; leave any unset and the service chooses it per query (Dynamic Alpha Tuning with `EnableDynamicAlphaTuning`, otherwise a query heuristic).
-  Each `IHybridSearchService` result's `Fusion` reports the method, weights and who chose them (the SDK's
-  `Retriever.SearchAsync` results do not carry it — resolve `IHybridSearchService` to read it).
+  `IHybridSearchService.SearchAsync` returns a `HybridSearchResponse`: `Results`, `Fusion` (the method, weights and who
+  chose them) and `Legs` — for each leg whether it answered (`Completed` / `Failed` / `NotAvailable`), how many rows it
+  gave and the exception that stopped it. A failed leg leaves the search running on the others with `IsDegraded` set;
+  `LegFailure = LegFailureMode.Throw` makes it a `HybridSearchLegException` instead, and a search whose every weighted leg
+  failed always throws. From the SDK, `Retriever.SearchAsync(query, new SearchOptions { … })` takes `LegFailure` and its
+  `SearchResponse` carries `Legs` and `IsDegraded` (not `Fusion`).
   **Per-document priors**: `HybridSearchOptions.DocumentPriors` (document id → a value in [-1, 1], scaled by `PriorWeight`) adds
   your own signal about a document (feedback, freshness, a pin) before the `MaxResults` cut. +1 is worth one leg's top hit under
   whichever fusion method runs. A document with a positive prior that no leg found is searched for under the same scope and

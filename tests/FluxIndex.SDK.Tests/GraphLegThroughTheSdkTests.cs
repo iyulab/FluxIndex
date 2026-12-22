@@ -43,10 +43,10 @@ public sealed class GraphLegThroughTheSdkTests : IAsyncDisposable
 
         // Lower-case on purpose: the rule-based extractor reads «Acme Corp» from the text, and the stored name is folded, so
         // a query typed without capitals still names it.
-        var results = await hybrid.SearchAsync("what did acme corp agree to?", new HybridSearchOptions
+        var results = (await hybrid.SearchAsync("what did acme corp agree to?", new HybridSearchOptions
         {
             GraphOptions = new GraphLegOptions { MaxHops = 0 },
-        }, Ct);
+        }, Ct)).Results;
 
         var fromGraph = results.Where(r => r.Source.HasFlag(SearchSource.Graph)).ToList();
         fromGraph.Should().NotBeEmpty("the indexer stored «Acme Corp» and the query names it");
@@ -62,11 +62,11 @@ public sealed class GraphLegThroughTheSdkTests : IAsyncDisposable
         using var scope = context.ServiceProvider.CreateScope();
         var hybrid = scope.ServiceProvider.GetRequiredService<IHybridSearchService>();
 
-        var results = await hybrid.SearchAsync("What did Acme Corp agree to?", new HybridSearchOptions
+        var results = (await hybrid.SearchAsync("What did Acme Corp agree to?", new HybridSearchOptions
         {
             Filters = new Dictionary<string, object> { [FilterKeys.DocumentId] = "d2" },
             GraphOptions = new GraphLegOptions { MaxHops = 0 },
-        }, Ct);
+        }, Ct)).Results;
 
         results.Should().OnlyContain(r => r.Chunk.DocumentId == "d2");
         results.Should().NotContain(r => r.Source.HasFlag(SearchSource.Graph));

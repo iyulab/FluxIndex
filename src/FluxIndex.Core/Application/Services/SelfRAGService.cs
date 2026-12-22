@@ -407,7 +407,7 @@ public partial class SelfRAGService : ISelfRAGService
         var hybridResults = await _searchService.SearchAsync(query, searchOptions, cancellationToken);
 
         // Convert HybridSearchResults to Documents
-        return hybridResults
+        return hybridResults.Results
             .GroupBy(r => r.Chunk.DocumentId)
             .Select(g => new Document
             {

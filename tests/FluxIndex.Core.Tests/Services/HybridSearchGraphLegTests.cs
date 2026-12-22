@@ -48,7 +48,7 @@ public class HybridSearchGraphLegTests
     [Fact]
     public async Task With_the_leg_off_the_graph_is_not_read_and_rows_carry_no_graph_rank()
     {
-        var rows = await Service().SearchAsync("q", Rrf(), TestContext.Current.CancellationToken);
+        var rows = (await Service().SearchAsync("q", Rrf(), TestContext.Current.CancellationToken)).Results;
 
         await _graph.DidNotReceive().RetrieveAsync(Arg.Any<string>(), Arg.Any<GraphRetrievalOptions>(), Arg.Any<CancellationToken>());
         Assert.All(rows, r => Assert.Equal(int.MaxValue, r.GraphRank));
@@ -59,8 +59,8 @@ public class HybridSearchGraphLegTests
     [Fact]
     public async Task With_the_leg_on_a_graph_only_chunk_joins_and_a_shared_one_gains()
     {
-        var off = await Service().SearchAsync("q", Rrf(), TestContext.Current.CancellationToken);
-        var on = await Service().SearchAsync("q", Rrf(new GraphLegOptions { Weight = 0.3 }), TestContext.Current.CancellationToken);
+        var off = (await Service().SearchAsync("q", Rrf(), TestContext.Current.CancellationToken)).Results;
+        var on = (await Service().SearchAsync("q", Rrf(new GraphLegOptions { Weight = 0.3 }), TestContext.Current.CancellationToken)).Results;
 
         var g = Assert.Single(on, r => r.Chunk.Id == "g");
         Assert.Equal(SearchSource.Graph, g.Source);
@@ -136,7 +136,7 @@ public class HybridSearchGraphLegTests
         _graph.RetrieveAsync(Arg.Any<string>(), Arg.Any<GraphRetrievalOptions>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("graph store down"));
 
-        var rows = await Service().SearchAsync("q", Rrf(new GraphLegOptions()), TestContext.Current.CancellationToken);
+        var rows = (await Service().SearchAsync("q", Rrf(new GraphLegOptions()), TestContext.Current.CancellationToken)).Results;
 
         Assert.Equal(["a", "b"], rows.Select(r => r.Chunk.Id).Order(StringComparer.Ordinal));
     }

@@ -17,8 +17,10 @@ public interface IHybridSearchService
     /// <param name="query">검색 쿼리</param>
     /// <param name="options">하이브리드 검색 옵션</param>
     /// <param name="cancellationToken">취소 토큰</param>
-    /// <returns>융합된 검색 결과</returns>
-    Task<IReadOnlyList<HybridSearchResult>> SearchAsync(
+    /// <returns>The fused rows, the fusion that ran and what each leg did (<see cref="HybridSearchResponse.Legs"/>).</returns>
+    /// <exception cref="HybridSearchLegException">A leg failed under <see cref="LegFailureMode.Throw"/>, or the legs that
+    /// are left cannot answer (<see cref="HybridSearchOptions.LegFailure"/>).</exception>
+    Task<HybridSearchResponse> SearchAsync(
         string query,
         HybridSearchOptions? options = null,
         CancellationToken cancellationToken = default);

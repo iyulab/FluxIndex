@@ -529,7 +529,7 @@ public partial class SmallToBigRetriever : ISmallToBigRetriever
         };
 
         var hybridResults = await _hybridSearchService.SearchAsync(query, hybridOptions, cancellationToken);
-        return hybridResults.ToList();
+        return hybridResults.Results.ToList();
     }
 
     private async Task<SmallToBigResult> CreateSmallToBigResultAsync(

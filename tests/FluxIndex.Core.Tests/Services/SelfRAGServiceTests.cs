@@ -43,7 +43,7 @@ public class SelfRAGServiceTests
         _mockSearchService.SearchAsync(
                 Arg.Any<string>(),
                 Arg.Any<HybridSearchOptions>(),
-                Arg.Any<CancellationToken>()).Returns(CreateDefaultHybridResults(5));
+                Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = CreateDefaultHybridResults(5) });
     }
 
     [Fact]
@@ -56,7 +56,7 @@ public class SelfRAGServiceTests
             .Returns(async call =>
             {
                 await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());
-                return CreateDefaultHybridResults(0);
+                return new HybridSearchResponse();
             });
         var service = CreateService();
 
@@ -73,7 +73,7 @@ public class SelfRAGServiceTests
             .Returns(async call =>
             {
                 await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());
-                return CreateDefaultHybridResults(0);
+                return new HybridSearchResponse();
             });
         var service = CreateService();
         using var cts = new CancellationTokenSource(100);
@@ -251,7 +251,7 @@ public class SelfRAGServiceTests
         _mockSearchService.SearchAsync(
                 Arg.Any<string>(),
                 Arg.Is<HybridSearchOptions>(o => o.MaxResults <= 3),
-                Arg.Any<CancellationToken>()).Returns(CreateDefaultHybridResults(3));
+                Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = CreateDefaultHybridResults(3) });
 
         // Act
         var result = await service.SearchAsync(query, options, TestContext.Current.CancellationToken);
@@ -361,7 +361,7 @@ public class SelfRAGServiceTests
         _mockSearchService.SearchAsync(
                 Arg.Any<string>(),
                 Arg.Any<HybridSearchOptions>(),
-                Arg.Any<CancellationToken>()).Returns(lowQualityResults);
+                Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = lowQualityResults });
 
         var options = new SelfRAGOptions
         {
@@ -858,7 +858,7 @@ public class SelfRAGServiceTests
         _mockSearchService.SearchAsync(
                 Arg.Any<string>(),
                 Arg.Any<HybridSearchOptions>(),
-                Arg.Any<CancellationToken>()).Returns(new List<HybridSearchResult>());
+                Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = new List<HybridSearchResult>() });
 
         var service = CreateService(withLlm: false);
 

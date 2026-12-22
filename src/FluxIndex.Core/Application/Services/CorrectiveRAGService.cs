@@ -495,7 +495,7 @@ public partial class CorrectiveRAGService : ICorrectiveRAGService
 
         stopwatch.Stop();
 
-        var documents = results
+        var documents = results.Results
             .Select(r => r.Chunk)
             .Where(c => !originalDocuments.Any(od => od.Id == c.Id))
             .ToList();
@@ -523,7 +523,7 @@ public partial class CorrectiveRAGService : ICorrectiveRAGService
         };
 
         var results = await _searchService.SearchAsync(query, searchOptions, cancellationToken);
-        return results.Select(r => r.Chunk).ToList();
+        return results.Results.Select(r => r.Chunk).ToList();
     }
 
     private static CorrectionAction DetermineAction(DocumentGradingResult gradingResult)

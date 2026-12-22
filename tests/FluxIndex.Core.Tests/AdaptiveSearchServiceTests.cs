@@ -105,7 +105,7 @@ public class AdaptiveSearchServiceTests
 
         _mockAnalyzer.RecommendStrategy(analysis).Returns(SearchStrategy.DirectVector);
 
-        _mockHybridSearch.SearchAsync(query, Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(hybridResults);
+        _mockHybridSearch.SearchAsync(query, Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = hybridResults });
 
         // Act
         var result = await _service.SearchAsync(query, options, TestContext.Current.CancellationToken);
@@ -149,7 +149,7 @@ public class AdaptiveSearchServiceTests
 
         _mockAnalyzer.AnalyzeAsync(query, Arg.Any<CancellationToken>()).Returns(analysis);
 
-        _mockHybridSearch.SearchAsync(query, Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new List<FluxIndex.Core.Domain.Models.HybridSearchResult>());
+        _mockHybridSearch.SearchAsync(query, Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = new List<FluxIndex.Core.Domain.Models.HybridSearchResult>() });
 
         // Act
         var result = await _service.SearchAsync(query, options, TestContext.Current.CancellationToken);
@@ -192,7 +192,7 @@ public class AdaptiveSearchServiceTests
 
         _mockAnalyzer.AnalyzeAsync(query, Arg.Any<CancellationToken>()).Returns(analysis);
 
-        _mockHybridSearch.SearchAsync(query, Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(hybridResults);
+        _mockHybridSearch.SearchAsync(query, Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = hybridResults });
 
         // Setup semantic cache: first call returns null (miss), second call returns cached result (hit)
         var cacheChunks = hybridResults.Select(r => new FluxIndex.Core.Domain.Models.CacheDocumentChunk
@@ -302,7 +302,7 @@ public class AdaptiveSearchServiceTests
 
         _mockAnalyzer.AnalyzeAsync(query, Arg.Any<CancellationToken>()).Returns(analysis);
 
-        _mockHybridSearch.SearchAsync(query, Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new List<FluxIndex.Core.Domain.Models.HybridSearchResult>());
+        _mockHybridSearch.SearchAsync(query, Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = new List<FluxIndex.Core.Domain.Models.HybridSearchResult>() });
 
         // Act
         var result = await _service.SearchAsync(query, options, TestContext.Current.CancellationToken);
@@ -325,7 +325,7 @@ public class AdaptiveSearchServiceTests
         };
         _mockAnalyzer.AnalyzeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new QueryAnalysis());
         _mockHybridSearch.SearchAsync(Arg.Any<string>(), Arg.Any<FluxIndex.Core.Domain.Models.HybridSearchOptions>(), Arg.Any<CancellationToken>())
-            .Returns(new List<FluxIndex.Core.Domain.Models.HybridSearchResult> { new() { Chunk = stored, FusedScore = 0.9 } });
+            .Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = new List<FluxIndex.Core.Domain.Models.HybridSearchResult> { new() { Chunk = stored, FusedScore = 0.9 } } });
         var options = new AdaptiveSearchOptions { UseCache = false, ForceStrategy = SearchStrategy.KeywordOnly };
 
         var result = await _service.SearchAsync("query", options, TestContext.Current.CancellationToken);

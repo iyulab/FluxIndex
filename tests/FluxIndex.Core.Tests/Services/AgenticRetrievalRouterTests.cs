@@ -54,7 +54,7 @@ public class AgenticRetrievalRouterTests
         _mockHybridSearchService.SearchAsync(
                 Arg.Any<string>(),
                 Arg.Any<HybridSearchOptions>(),
-                Arg.Any<CancellationToken>()).Returns(CreateDefaultHybridResults(5));
+                Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = CreateDefaultHybridResults(5) });
 
         _mockEmbeddingService.GenerateEmbeddingAsync(
                 Arg.Any<string>(),

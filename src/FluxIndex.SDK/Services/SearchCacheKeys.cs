@@ -31,11 +31,13 @@ internal static class SearchCacheKeys
 
     /// <summary>
     /// The key of a hybrid search's results: everything <see cref="HybridSearchOptionsMapper"/> carries to the hybrid
-    /// service, so two searches share an entry only when the service would see the same request.
+    /// service, so two searches share an entry only when the service would see the same request. Left out:
+    /// <see cref="SearchOptions.LegFailure"/>, because an answer with a failed leg is never stored. The prefix names the shape
+    /// of the entry (<c>hsearch</c> held a bare list), so a process of an earlier version sharing the cache does not read it.
     /// </summary>
     public static string HybridSearch(string generation, string query, int fetchCount, SearchOptions options)
         => FormattableString.Invariant(
-            $"hsearch:{generation}:{FilterScope.Of(options.MetadataFilters)}:{fetchCount}:{options.MinSimilarity}:{options.VectorWeight}:{options.KeywordWeight}:{options.FusionMethod}:{options.RrfK}:{query}");
+            $"hsearch2:{generation}:{FilterScope.Of(options.MetadataFilters)}:{fetchCount}:{options.MinSimilarity}:{options.VectorWeight}:{options.KeywordWeight}:{options.FusionMethod}:{options.RrfK}:{query}");
 
     public static async Task<string> CurrentGenerationAsync(ICacheService cache, CancellationToken cancellationToken)
     {

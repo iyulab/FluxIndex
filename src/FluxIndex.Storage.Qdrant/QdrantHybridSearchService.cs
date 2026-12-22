@@ -38,7 +38,7 @@ public partial class QdrantHybridSearchService : IHybridSearchService
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<HybridSearchResult>> SearchAsync(
+    public async Task<HybridSearchResponse> SearchAsync(
         string query,
         HybridSearchOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -50,8 +50,6 @@ public partial class QdrantHybridSearchService : IHybridSearchService
         LogHybridSearch(_logger, query);
 
         // Execute vector and BM25 searches in parallel
-        var queryEmbedding = await _embeddingService.GenerateQueryEmbeddingAsync(query, cancellationToken);
-
         // Both legs take the query's scope. Passing filters: null here meant that configuring Qdrant
         // for hybrid search silently dropped every metadata condition the caller set — the same
         // request answered differently depending on which IHybridSearchService was registered.
@@ -60,32 +58,44 @@ public partial class QdrantHybridSearchService : IHybridSearchService
             : null;
         var sparseFilters = options.EffectiveSparseFilters;
 
-        var vectorTask = _vectorStore.SearchAsync(queryEmbedding, candidateCount, 0.0f, vectorFilters, cancellationToken);
-        var bm25Task = _keywordSearchService.SearchAsync(query, new KeywordSearchOptions
+        var vectorTask = HybridLegs.RunAsync<DocumentChunk>(HybridLeg.Vector, async ct =>
         {
-            MaxResults = candidateCount,
-            MinScore = 0.0,
-            MetadataFilter = sparseFilters is { Count: > 0 } ? sparseFilters : null
-        }, cancellationToken);
+            var queryEmbedding = await _embeddingService.GenerateQueryEmbeddingAsync(query, ct);
+            return (await _vectorStore.SearchAsync(queryEmbedding, candidateCount, 0.0f, vectorFilters, ct)).ToList();
+        }, _logger, cancellationToken);
+        var bm25Task = HybridLegs.RunAsync<KeywordSearchResult>(HybridLeg.Keyword, async ct =>
+            (await _keywordSearchService.SearchAsync(query, new KeywordSearchOptions
+            {
+                MaxResults = candidateCount,
+                MinScore = 0.0,
+                MetadataFilter = sparseFilters is { Count: > 0 } ? sparseFilters : null
+            }, ct)).ToList(), _logger, cancellationToken);
 
         var graphTask = HybridGraphLeg.RunAsync(_graphRetriever, query, options, _logger, cancellationToken);
 
         await Task.WhenAll(vectorTask, bm25Task, graphTask);
 
-        var vectorResults = (await vectorTask).ToList();
-        var bm25Results = (await bm25Task).ToList();
-        var graphResults = await graphTask;
+        var (vectorResults, vectorReport) = await vectorTask;
+        var (bm25Results, keywordReport) = await bm25Task;
+        var (graphResults, graphReport) = await graphTask;
+
+        IReadOnlyList<HybridLegReport> legs = graphReport is null
+            ? [vectorReport, keywordReport]
+            : [vectorReport, keywordReport, graphReport];
+        HybridLegs.ThrowIfUnanswered(legs, fusion, options.LegFailure);
 
         LogSearchResults(_logger, vectorResults.Count, bm25Results.Count);
 
         // Same fusion as the in-process hybrid service, so a FusionMethod means the same thing whichever is registered.
-        return HybridFusion.Fuse(
+        var fused = HybridFusion.Fuse(
             vectorResults.Select((chunk, i) => new VectorSearchResult { DocumentChunk = chunk, Score = chunk.Score ?? 0, Rank = i + 1 }).ToList(),
             bm25Results.Select(r => new SparseSearchResult { Chunk = r.Chunk, Score = r.Score, MatchedTerms = r.MatchedTerms }).ToList(),
             graphResults,
             fusion,
             options.MaxResults,
             options.MinFusedScore);
+
+        return new HybridSearchResponse { Results = fused, Legs = legs, Fusion = fusion };
     }
 
     /// <inheritdoc/>
@@ -102,7 +112,8 @@ public partial class QdrantHybridSearchService : IHybridSearchService
             results.Add(new BatchHybridSearchResult
             {
                 Query = query,
-                Results = searchResults
+                Results = searchResults.Results,
+                Legs = searchResults.Legs
             });
         }
 
@@ -148,7 +159,7 @@ public partial class QdrantHybridSearchService : IHybridSearchService
 
         for (int i = 0; i < testQueries.Count; i++)
         {
-            var results = await SearchAsync(testQueries[i], null, cancellationToken);
+            var results = (await SearchAsync(testQueries[i], null, cancellationToken)).Results;
             var relevantIds = groundTruth[i].ToHashSet();
             var retrievedIds = results.Select(r => r.Chunk.Id).ToList();
 

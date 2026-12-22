@@ -189,7 +189,7 @@ public class HybridSearchQuantizationTests
         };
 
         // Act
-        var results = await service.SearchAsync(query, options, TestContext.Current.CancellationToken);
+        var results = (await service.SearchAsync(query, options, TestContext.Current.CancellationToken)).Results;
 
         // Assert
         await mockQuantizedStore.Received(1).SearchWithRerankAsync(
@@ -285,7 +285,7 @@ public class HybridSearchQuantizationTests
         };
 
         // Act
-        var results = await service.SearchAsync(query, options, TestContext.Current.CancellationToken);
+        var results = (await service.SearchAsync(query, options, TestContext.Current.CancellationToken)).Results;
 
         // Assert
         await mockQuantizedStore.DidNotReceive().SearchWithRerankAsync(
@@ -351,7 +351,7 @@ public class HybridSearchQuantizationTests
         };
 
         // Act
-        var results = await service.SearchAsync(query, options, TestContext.Current.CancellationToken);
+        var results = (await service.SearchAsync(query, options, TestContext.Current.CancellationToken)).Results;
 
         // Assert - Should fallback to regular search
         Assert.Single(results);

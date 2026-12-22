@@ -258,7 +258,7 @@ public partial class FluxIndexContext : IFluxIndexContext, IDisposable, IAsyncDi
     /// <summary>
     /// 새로운 하이브리드 검색 (HybridSearchService 사용)
     /// </summary>
-    public async Task<IReadOnlyList<HybridSearchResult>> HybridSearchV2Async(
+    public async Task<HybridSearchResponse> HybridSearchV2Async(
         string query,
         FluxIndex.Core.Domain.Models.HybridSearchOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -276,21 +276,24 @@ public partial class FluxIndexContext : IFluxIndexContext, IDisposable, IAsyncDi
         try
         {
             var startTime = DateTime.UtcNow;
-            var results = await _hybridSearchService.SearchAsync(query, options, cancellationToken);
+            var response = await _hybridSearchService.SearchAsync(query, options, cancellationToken);
             if (_retriever.RetrievalGuard is { } pipeline)
             {
-                results = await RagSecurityGuard.ApplyAsync(
-                    pipeline, _logger, results,
-                    r => new RetrievedItem(r.Chunk.Id, r.Chunk.Content, r.Chunk.DocumentId, r.FusedScore),
-                    (r, content) => r with { Chunk = r.Chunk.WithContent(content) },
-                    cancellationToken);
+                response = response with
+                {
+                    Results = await RagSecurityGuard.ApplyAsync(
+                        pipeline, _logger, response.Results,
+                        r => new RetrievedItem(r.Chunk.Id, r.Chunk.Content, r.Chunk.DocumentId, r.FusedScore),
+                        (r, content) => r with { Chunk = r.Chunk.WithContent(content) },
+                        cancellationToken),
+                };
             }
 
             var duration = DateTime.UtcNow - startTime;
 
-            LogHybridSearchCompleted(_logger, query, results.Count, duration.TotalMilliseconds);
+            LogHybridSearchCompleted(_logger, query, response.Results.Count, duration.TotalMilliseconds);
 
-            return results;
+            return response;
         }
         catch (Exception ex)
         {
@@ -1366,7 +1369,7 @@ public interface IFluxIndexContext : IDisposable, IAsyncDisposable
     /// </summary>
     Task<IEnumerable<SearchResult>> SearchAsync(string query, int? maxResults = null, float? minScore = null, Dictionary<string, object>? filter = null, CancellationToken cancellationToken = default);
     Task<IEnumerable<SearchResult>> HybridSearchAsync(string keyword, string query, int? maxResults = null, float vectorWeight = 0.7f, Dictionary<string, object>? filter = null, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<HybridSearchResult>> HybridSearchV2Async(string query, FluxIndex.Core.Domain.Models.HybridSearchOptions? options = null, CancellationToken cancellationToken = default);
+    Task<HybridSearchResponse> HybridSearchV2Async(string query, FluxIndex.Core.Domain.Models.HybridSearchOptions? options = null, CancellationToken cancellationToken = default);
     Task<Document?> GetDocumentAsync(string documentId, CancellationToken cancellationToken = default);
     Task<string> IndexAsync(Document document, CancellationToken cancellationToken = default);
     Task<string> IndexChunksAsync(IEnumerable<DocumentChunkModel> chunks, string? documentId = null, Dictionary<string, object>? metadata = null, CancellationToken cancellationToken = default);

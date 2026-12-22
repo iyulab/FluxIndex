@@ -17,7 +17,8 @@ internal static class HybridSearchOptionsMapper
             VectorWeight = options.VectorWeight,
             SparseWeight = options.KeywordWeight,
             FusionMethod = options.FusionMethod,
-            Filters = ToCoreFilters(options)
+            Filters = ToCoreFilters(options),
+            LegFailure = options.LegFailure
         };
 
         if (options.RrfK is { } rrfK)

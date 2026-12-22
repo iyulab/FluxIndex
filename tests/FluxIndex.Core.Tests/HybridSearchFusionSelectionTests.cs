@@ -49,12 +49,12 @@ public class HybridSearchFusionSelectionTests
     [Fact]
     public async Task SearchAsync_CallerSetsMethodAndWeights_TheyAreAppliedAsGiven()
     {
-        var results = await CreateService().SearchAsync(Query, new HybridSearchOptions
+        var results = (await CreateService().SearchAsync(Query, new HybridSearchOptions
         {
             FusionMethod = FusionMethod.RelativeScoreFusion,
             VectorWeight = 0.2,
             SparseWeight = 0.8,
-        }, TestContext.Current.CancellationToken);
+        }, TestContext.Current.CancellationToken)).Results;
 
         Assert.NotEmpty(results);
         Assert.All(results, r => Assert.Equal(
@@ -66,7 +66,7 @@ public class HybridSearchFusionSelectionTests
     [Fact]
     public async Task SearchAsync_NothingSet_TheQueryHeuristicChoosesAndSaysSo()
     {
-        var results = await CreateService().SearchAsync(Query, new HybridSearchOptions(), TestContext.Current.CancellationToken);
+        var results = (await CreateService().SearchAsync(Query, new HybridSearchOptions(), TestContext.Current.CancellationToken)).Results;
 
         Assert.All(results, r => Assert.Equal(
             new AppliedFusion(FusionMethod.RelativeScoreFusion, 0.6, 0.4, 60, FusionSelection.QueryHeuristic), r.Fusion));
@@ -79,7 +79,7 @@ public class HybridSearchFusionSelectionTests
     [InlineData("archived invoice retention policy", 0.5, 0.5)] // a middle-length English query is balanced
     public async Task SearchAsync_NothingSet_ACjkQueryIsVectorFirst_AtAnyLength(string query, double vector, double sparse)
     {
-        var results = await CreateService().SearchAsync(query, new HybridSearchOptions(), TestContext.Current.CancellationToken);
+        var results = (await CreateService().SearchAsync(query, new HybridSearchOptions(), TestContext.Current.CancellationToken)).Results;
 
         Assert.All(results, r => Assert.Equal(
             new AppliedFusion(FusionMethod.RelativeScoreFusion, vector, sparse, 60, FusionSelection.QueryHeuristic), r.Fusion));
@@ -88,11 +88,11 @@ public class HybridSearchFusionSelectionTests
     [Fact]
     public async Task SearchAsync_OnlyWeightsSet_WeightsAreKeptAndOnlyTheMethodIsChosen()
     {
-        var results = await CreateService().SearchAsync(Query, new HybridSearchOptions
+        var results = (await CreateService().SearchAsync(Query, new HybridSearchOptions
         {
             VectorWeight = 0.0,
             SparseWeight = 1.0,
-        }, TestContext.Current.CancellationToken);
+        }, TestContext.Current.CancellationToken)).Results;
 
         Assert.All(results, r => Assert.Equal(
             new AppliedFusion(FusionMethod.RelativeScoreFusion, 0.0, 1.0, 60, FusionSelection.QueryHeuristic), r.Fusion));
@@ -111,11 +111,11 @@ public class HybridSearchFusionSelectionTests
                 RecommendedFusion = FusionMethod.HarmonicMean,
             });
 
-        var results = await CreateService(withDynamicFusion: true).SearchAsync(Query, new HybridSearchOptions
+        var results = (await CreateService(withDynamicFusion: true).SearchAsync(Query, new HybridSearchOptions
         {
             EnableDynamicAlphaTuning = true,
             FusionMethod = FusionMethod.WeightedSum,
-        }, TestContext.Current.CancellationToken);
+        }, TestContext.Current.CancellationToken)).Results;
 
         Assert.All(results, r => Assert.Equal(
             new AppliedFusion(FusionMethod.WeightedSum, 0.35, 0.65, 60, FusionSelection.DynamicAlphaTuning), r.Fusion));
@@ -149,8 +149,8 @@ public class HybridSearchFusionSelectionTests
 
         await using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
-        var results = await scope.ServiceProvider.GetRequiredService<IHybridSearchService>().SearchAsync(
-            Query, new HybridSearchOptions { EnableDynamicAlphaTuning = true }, TestContext.Current.CancellationToken);
+        var results = (await scope.ServiceProvider.GetRequiredService<IHybridSearchService>().SearchAsync(
+            Query, new HybridSearchOptions { EnableDynamicAlphaTuning = true }, TestContext.Current.CancellationToken)).Results;
 
         Assert.All(results, r => Assert.Equal(FusionSelection.DynamicAlphaTuning, r.Fusion.SelectedBy));
     }

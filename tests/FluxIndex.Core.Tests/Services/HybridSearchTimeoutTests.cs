@@ -70,7 +70,7 @@ public class HybridSearchTimeoutTests
         new HybridSearchOptions().TimeoutMs.Should().Be(0, "an unset timeout must keep the unbounded search it always was");
         var service = ServiceWithSlowEmbedding(TimeSpan.FromMilliseconds(300));
 
-        var results = await service.SearchAsync("query", new HybridSearchOptions(), TestContext.Current.CancellationToken);
+        var results = (await service.SearchAsync("query", new HybridSearchOptions(), TestContext.Current.CancellationToken)).Results;
 
         results.Should().ContainSingle(r => r.Chunk.DocumentId == "doc-1");
     }

@@ -73,13 +73,13 @@ public partial class HybridSearchService : IHybridSearchService
     /// <summary>
     /// 하이브리드 검색 실행
     /// </summary>
-    public async Task<IReadOnlyList<HybridSearchResult>> SearchAsync(
+    public async Task<HybridSearchResponse> SearchAsync(
         string query,
         HybridSearchOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(query))
-            return Array.Empty<HybridSearchResult>();
+            return new HybridSearchResponse();
 
         options ??= new HybridSearchOptions();
         HybridFusion.ValidatePriors(options.DocumentPriors, options.PriorWeight);
@@ -88,9 +88,9 @@ public partial class HybridSearchService : IHybridSearchService
             LogHybridSearch16(_logger, query);
         var stopwatch = Stopwatch.StartNew();
 
-        // HybridSearchOptions.TimeoutMs bounds the whole search. The legs run on the linked token, so their
-        // catch-alls (which let only the token they are given through) pass a timeout up instead of turning it
-        // into an empty leg, and the expiry below becomes a TimeoutException rather than a short result.
+        // HybridSearchOptions.TimeoutMs bounds the whole search. The legs run on the linked token, so their runner
+        // (HybridLegs, which lets the token it is given through) passes a timeout up instead of reporting a failed
+        // leg, and the expiry below becomes a TimeoutException rather than a short result.
         var timeoutMs = options.TimeoutMs;
         using var timeout = timeoutMs > 0 ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
         timeout?.CancelAfter(timeoutMs);
@@ -109,12 +109,12 @@ public partial class HybridSearchService : IHybridSearchService
 
             await Task.WhenAll(vectorTask, sparseTask, graphTask);
 
-            var (vectorResults, queryEmbedding) = await vectorTask;
-            var sparseResults = await sparseTask;
-            var graphResults = await graphTask;
+            var (vectorResults, queryEmbedding, vectorReport) = await vectorTask;
+            var (sparseResults, sparseReport) = await sparseTask;
+            var (graphResults, graphReport) = await graphTask;
 
-            // A leg whose backend ignored the token and failed some other way after the deadline was degraded to
-            // empty by its catch-all; past the limit the answer is a timeout, not that partial result.
+            // A leg whose backend ignored the token and failed some other way after the deadline is
+            // reported as a failed leg; past the limit the answer is a timeout, not that partial result.
             searchToken.ThrowIfCancellationRequested();
 
             LogHybridSearch13(_logger, vectorResults.Count, sparseResults.Count);
@@ -126,9 +126,22 @@ public partial class HybridSearchService : IHybridSearchService
             // vector leg by its real similarity.
             if (queryEmbedding is not null && options.DocumentPriors is { Count: > 0 })
             {
-                vectorResults = await PullInPriorDocumentsAsync(
-                    queryEmbedding, options, vectorResults, sparseResults, graphResults, searchToken);
+                var (pulled, pullReport) = await HybridLegs.RunAsync(
+                    HybridLeg.Vector,
+                    ct => PullInPriorDocumentsAsync(queryEmbedding, options, vectorResults, sparseResults, graphResults, ct),
+                    _logger, searchToken);
+                searchToken.ThrowIfCancellationRequested();
+
+                // The leg's own rows stand when only the extra search failed.
+                if (pullReport.Status == HybridLegStatus.Completed)
+                    vectorResults = pulled;
+                vectorReport = pullReport with { Count = vectorResults.Count };
             }
+
+            IReadOnlyList<HybridLegReport> legs = graphReport is null
+                ? [vectorReport, sparseReport]
+                : [vectorReport, sparseReport, graphReport];
+            HybridLegs.ThrowIfUnanswered(legs, fusion, options.LegFailure);
 
             var fusedResults = HybridFusion.Fuse(
                 vectorResults, sparseResults, graphResults, fusion, options.MaxResults, options.MinFusedScore,
@@ -137,7 +150,7 @@ public partial class HybridSearchService : IHybridSearchService
             stopwatch.Stop();
             LogHybridSearch12(_logger, fusedResults.Count, stopwatch.ElapsedMilliseconds);
 
-            return fusedResults;
+            return new HybridSearchResponse { Results = fusedResults, Legs = legs, Fusion = fusion };
         }
         catch (OperationCanceledException ex) when (timeout is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
         {
@@ -178,7 +191,7 @@ public partial class HybridSearchService : IHybridSearchService
             var batchTasks = batch.Select(async query =>
             {
                 var stopwatch = Stopwatch.StartNew();
-                var results = await SearchAsync(query, options, cancellationToken);
+                var response = await SearchAsync(query, options, cancellationToken);
                 var strategy = LeavesFusionToService(options)
                     ? await RecommendSearchStrategyAsync(query, cancellationToken)
                     : new HybridSearchStrategy { Type = SearchStrategyType.Balanced };
@@ -188,7 +201,8 @@ public partial class HybridSearchService : IHybridSearchService
                 return new BatchHybridSearchResult
                 {
                     Query = query,
-                    Results = results,
+                    Results = response.Results,
+                    Legs = response.Legs,
                     SearchTimeMs = stopwatch.Elapsed.TotalMilliseconds,
                     Strategy = strategy
                 };
@@ -248,7 +262,7 @@ public partial class HybridSearchService : IHybridSearchService
             var stopwatch = Stopwatch.StartNew();
 
             // 기본 옵션으로 검색
-            var results = await SearchAsync(query, new HybridSearchOptions(), cancellationToken);
+            var results = (await SearchAsync(query, new HybridSearchOptions(), cancellationToken)).Results;
 
             stopwatch.Stop();
             searchTimes.Add(stopwatch.Elapsed.TotalMilliseconds);
@@ -287,20 +301,21 @@ public partial class HybridSearchService : IHybridSearchService
 
     #region Private Methods
 
-    private async Task<(IReadOnlyList<VectorSearchResult> Results, float[]? Embedding)> ExecuteVectorSearchAsync(
+    private async Task<(IReadOnlyList<VectorSearchResult> Results, float[]? Embedding, HybridLegReport Report)> ExecuteVectorSearchAsync(
         string query,
         HybridSearchOptions options,
         CancellationToken cancellationToken)
     {
-        // Keyword-only context: no vector leg to run. Skipped explicitly rather than through the failure handler below,
-        // which exists for a vector backend that errors, not for one that was never configured.
+        // Keyword-only context: no vector leg to run. Reported as not available, not as failed.
         if (FluxIndex.Core.Application.Services.NoEmbeddingService.IsKeywordOnly(_embeddingService))
-            return ([], null);
+            return ([], null, new HybridLegReport(HybridLeg.Vector, HybridLegStatus.NotAvailable, 0));
 
-        try
+        float[]? queryEmbedding = null;
+        var (rows, report) = await HybridLegs.RunAsync<VectorSearchResult>(HybridLeg.Vector, async ct =>
         {
             // 쿼리 임베딩 생성
-            var embedding = await _embeddingService.GenerateQueryEmbeddingAsync(query, cancellationToken);
+            var embedding = await _embeddingService.GenerateQueryEmbeddingAsync(query, ct);
+            queryEmbedding = embedding;
 
             IEnumerable<(Domain.Entities.DocumentChunk Chunk, float Score)>? searchResults = null;
 
@@ -310,7 +325,7 @@ public partial class HybridSearchService : IHybridSearchService
                 searchResults = await ExecuteQuantizedVectorSearchAsync(
                     embedding,
                     options,
-                    cancellationToken);
+                    ct);
             }
 
             // 양자화 검색 미사용 또는 지원하지 않는 경우 일반 검색
@@ -324,27 +339,22 @@ public partial class HybridSearchService : IHybridSearchService
                     VectorLegSize(options),
                     (float)options.VectorOptions.MinScore,
                     filters,
-                    cancellationToken);
+                    ct);
 
                 searchResults = vectorResults.Select(chunk => (chunk, chunk.Score ?? 0f));
             }
 
             // DocumentChunk 엔티티를 VectorSearchResult로 변환
-            var results = searchResults.Select((item, index) => new VectorSearchResult
+            return searchResults.Select((item, index) => new VectorSearchResult
             {
                 DocumentChunk = item.Chunk,
                 Score = item.Score,
                 Rank = index + 1,
                 Distance = 1.0 - item.Score // 점수를 거리로 변환
             }).ToList();
+        }, _logger, cancellationToken);
 
-            return (results, embedding);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            LogHybridSearch5(_logger, ex);
-            return (Array.Empty<VectorSearchResult>(), null);
-        }
+        return (rows, report.Status == HybridLegStatus.Completed ? queryEmbedding : null, report);
     }
 
     /// <summary>
@@ -378,35 +388,27 @@ public partial class HybridSearchService : IHybridSearchService
             return vectorResults;
 
         scope[FilterKeys.DocumentId] = wanted;
-        try
-        {
-            // A few chunks per document, so one document's chunks do not crowd out another document's best one.
-            var hits = await _vectorStore.SearchAsync(
-                embedding, wanted.Count * 3, (float)options.VectorOptions.MinScore, scope, cancellationToken);
-            var known = new HashSet<string>(vectorResults.Select(hit => hit.DocumentChunk.Id), StringComparer.Ordinal);
-            var pulled = hits
-                .GroupBy(chunk => chunk.DocumentId, StringComparer.Ordinal)
-                .Select(group => group.OrderByDescending(chunk => chunk.Score ?? 0f).First())
-                .Where(chunk => !known.Contains(chunk.Id));
+        // A few chunks per document, so one document's chunks do not crowd out another document's best one.
+        var hits = await _vectorStore.SearchAsync(
+            embedding, wanted.Count * 3, (float)options.VectorOptions.MinScore, scope, cancellationToken);
+        var known = new HashSet<string>(vectorResults.Select(hit => hit.DocumentChunk.Id), StringComparer.Ordinal);
+        var pulled = hits
+            .GroupBy(chunk => chunk.DocumentId, StringComparer.Ordinal)
+            .Select(group => group.OrderByDescending(chunk => chunk.Score ?? 0f).First())
+            .Where(chunk => !known.Contains(chunk.Id));
 
-            return vectorResults
-                .Select(hit => (Chunk: hit.DocumentChunk, hit.Score))
-                .Concat(pulled.Select(chunk => (Chunk: chunk, Score: (double)(chunk.Score ?? 0f))))
-                .OrderByDescending(item => item.Score)
-                .Select((item, index) => new VectorSearchResult
-                {
-                    DocumentChunk = item.Chunk,
-                    Score = item.Score,
-                    Rank = index + 1,
-                    Distance = 1.0 - item.Score,
-                })
-                .ToList();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            LogHybridSearch5(_logger, ex);
-            return vectorResults;
-        }
+        return vectorResults
+            .Select(hit => (Chunk: hit.DocumentChunk, hit.Score))
+            .Concat(pulled.Select(chunk => (Chunk: chunk, Score: (double)(chunk.Score ?? 0f))))
+            .OrderByDescending(item => item.Score)
+            .Select((item, index) => new VectorSearchResult
+            {
+                DocumentChunk = item.Chunk,
+                Score = item.Score,
+                Rank = index + 1,
+                Distance = 1.0 - item.Score,
+            })
+            .ToList();
     }
 
     // The document ids a document_id filter value admits: a scalar or a collection (match any).
@@ -463,17 +465,16 @@ public partial class HybridSearchService : IHybridSearchService
         }
     }
 
-    private async Task<IReadOnlyList<SparseSearchResult>> ExecuteSparseSearchAsync(
+    private Task<(IReadOnlyList<SparseSearchResult> Rows, HybridLegReport Report)> ExecuteSparseSearchAsync(
         string query,
         HybridSearchOptions options,
         CancellationToken cancellationToken)
     {
         var keywordOptions = ToKeywordSearchOptions(options);
 
-        try
+        return HybridLegs.RunAsync<SparseSearchResult>(HybridLeg.Keyword, async ct =>
         {
-            var keywordResults = await _keywordSearchService.SearchAsync(
-                query, keywordOptions, cancellationToken);
+            var keywordResults = await _keywordSearchService.SearchAsync(query, keywordOptions, ct);
 
             return keywordResults.Select(result => new SparseSearchResult
             {
@@ -482,20 +483,7 @@ public partial class HybridSearchService : IHybridSearchService
                 MatchedTerms = result.MatchedTerms,
                 TermFrequencies = result.TermFrequencies
             }).ToArray();
-        }
-        catch (ArgumentException)
-        {
-            // A malformed filter is a caller error, not a backend outage. Degrading to vector-only
-            // here would answer a scoped query with unscoped results and report success — the caller
-            // would never learn their scope was discarded. Backend failures still degrade below;
-            // this one has to reach the caller.
-            throw;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            LogHybridSearch2(_logger, ex);
-            return Array.Empty<SparseSearchResult>();
-        }
+        }, _logger, cancellationToken);
     }
 
     /// <summary>
@@ -524,10 +512,6 @@ public partial class HybridSearchService : IHybridSearchService
             K1 = sparseOptions.K1,
             B = sparseOptions.B,
             EnableTermExpansion = sparseOptions.EnableTermExpansion,
-            // Was dropped here while the vector leg honoured its own equivalent — an option the
-            // contract declares and the adapter discards is the same silent-ignore class as the
-            // missing filter below.
-            EnablePhraseSearch = sparseOptions.EnablePhraseSearch,
             MetadataFilter = filters is { Count: > 0 } ? filters : null
         };
     }
@@ -756,14 +740,10 @@ public partial class HybridSearchService : IHybridSearchService
     private static partial void LogHybridSearch7(ILogger logger, int queryCount);
     [LoggerMessage(Level = LogLevel.Information, Message = "Fusion performance evaluation completed - P: {Precision:F3}, R: {Recall:F3}, F1: {F1:F3}")]
     private static partial void LogHybridSearch6(ILogger logger, double precision, double recall, double f1);
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Vector search failed, returning empty results")]
-    private static partial void LogHybridSearch5(ILogger logger, Exception exception);
     [LoggerMessage(Level = LogLevel.Debug, Message = "Quantized two-stage search running: TopK={TopK}, CandidateMultiplier={Multiplier}")]
     private static partial void LogHybridSearch4(ILogger logger, int topK, int multiplier);
     [LoggerMessage(Level = LogLevel.Warning, Message = "Quantized search failed, falling back to regular search")]
     private static partial void LogHybridSearch3(ILogger logger, Exception exception);
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Keyword search failed, returning empty results")]
-    private static partial void LogHybridSearch2(ILogger logger, Exception exception);
     [LoggerMessage(Level = LogLevel.Warning, Message = "Chunk retrieval failed: {ChunkId}")]
     private static partial void LogHybridSearch1(ILogger logger, Exception exception, string chunkId);
 

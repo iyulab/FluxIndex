@@ -70,7 +70,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("2", "Supervised learning uses labeled data...", 0.8)
         };
 
-        _mockSearchService.SearchAsync(query, Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(query, Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         // Act
         var result = await service.RetrieveWithReasoningAsync(query, cancellationToken: TestContext.Current.CancellationToken);
@@ -93,7 +93,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("2", "Natural language processing uses ML...", 0.85)
         };
 
-        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         // LLM returns thought indicating more retrieval needed, then a final answer
         var callCount = 0;
@@ -124,7 +124,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("1", "Some relevant content...", 0.9)
         };
 
-        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         // Always return retrieval action to test max iterations
         _mockLlmService.CompleteAsync(Arg.Any<string>(), Arg.Any<Flux.Abstractions.TextCompletionOptions?>(), Arg.Any<CancellationToken>()).Returns("[Retrieval] more data needed");
@@ -152,7 +152,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("1", "Python is a programming language...", 0.95)
         };
 
-        _mockSearchService.SearchAsync(query, Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(query, Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         // Act
         var result = await service.DecomposeAndRetrieveAsync(query, cancellationToken: TestContext.Current.CancellationToken);
@@ -175,7 +175,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("2", "Java enterprise development...", 0.85)
         };
 
-        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         // LLM decomposes and generates sub-questions
         _mockLlmService.CompleteJsonAsync(Arg.Any<string>(), Arg.Any<Flux.Abstractions.TextCompletionOptions?>(), Arg.Any<CancellationToken>()).Returns("""
@@ -214,7 +214,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("1", "Bill Gates founded Microsoft in 1975...", 0.95)
         };
 
-        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         // Act
         var result = await service.MultiHopRetrieveAsync(query, cancellationToken: TestContext.Current.CancellationToken);
@@ -242,7 +242,7 @@ public class IterativeRetrievalServiceTests
         var callCount = 0;
         _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(callInfo => {
                 callCount++;
-                return callCount == 1 ? mockResults1 : mockResults2;
+                return new HybridSearchResponse { Results = callCount == 1 ? mockResults1 : mockResults2 };
             });
 
         var extractedEntities = new List<ExtractedEntity>
@@ -272,7 +272,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("1", "Entity A is related to Entity B...", 0.9)
         };
 
-        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         var extractedEntities = new List<ExtractedEntity>
         {
@@ -304,7 +304,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("1", "Unit testing best practices include...", 0.9)
         };
 
-        _mockSearchService.SearchAsync(query, Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(query, Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         // Act
         var result = await service.AgenticRetrieveAsync(query, cancellationToken: TestContext.Current.CancellationToken);
@@ -326,7 +326,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("2", "Multi-cloud strategies are becoming popular...", 0.88)
         };
 
-        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         // LLM returns actions
         var actionCallCount = 0;
@@ -357,7 +357,7 @@ public class IterativeRetrievalServiceTests
             CreateMockResult("1", "Some content...", 0.8)
         };
 
-        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(mockResults);
+        _mockSearchService.SearchAsync(Arg.Any<string>(), Arg.Any<HybridSearchOptions>(), Arg.Any<CancellationToken>()).Returns(new FluxIndex.Core.Domain.Models.HybridSearchResponse { Results = mockResults });
 
         // Always return search action to test max iterations limit
         _mockLlmService.CompleteAsync(Arg.Any<string>(), Arg.Any<Flux.Abstractions.TextCompletionOptions?>(), Arg.Any<CancellationToken>()).Returns("Action: Search\nInput: keep searching");

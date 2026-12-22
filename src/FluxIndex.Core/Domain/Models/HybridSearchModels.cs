@@ -96,6 +96,28 @@ public record HybridSearchResult
 }
 
 /// <summary>
+/// What a hybrid search answered: the fused rows, the fusion that ran and what each leg did. A leg that failed is reported
+/// here (<see cref="Legs"/>) even when no row is left to say so.
+/// </summary>
+public sealed record HybridSearchResponse
+{
+    /// <summary>The fused rows, best first.</summary>
+    public IReadOnlyList<HybridSearchResult> Results { get; init; } = [];
+
+    /// <summary>
+    /// One report per leg: vector, keyword and - when <see cref="HybridSearchOptions.GraphOptions"/> is set - graph. Empty
+    /// for a blank query, which runs none.
+    /// </summary>
+    public IReadOnlyList<HybridLegReport> Legs { get; init; } = [];
+
+    /// <summary>The fusion that ran, also when it returned no row. Null for a blank query.</summary>
+    public AppliedFusion? Fusion { get; init; }
+
+    /// <summary>True when a leg failed, so <see cref="Results"/> come from fewer legs than the search asked for.</summary>
+    public bool IsDegraded => Legs.Any(leg => leg.Status == HybridLegStatus.Failed);
+}
+
+/// <summary>
 /// 배치 하이브리드 검색 결과
 /// </summary>
 public class BatchHybridSearchResult
@@ -109,6 +131,9 @@ public class BatchHybridSearchResult
     /// 검색 결과 목록
     /// </summary>
     public IReadOnlyList<HybridSearchResult> Results { get; init; } = Array.Empty<HybridSearchResult>();
+
+    /// <summary>What each leg did for this query (<see cref="HybridSearchResponse.Legs"/>).</summary>
+    public IReadOnlyList<HybridLegReport> Legs { get; init; } = [];
 
     /// <summary>
     /// 검색 실행 시간 (밀리초)
@@ -261,6 +286,18 @@ public record HybridSearchOptions
     /// <see cref="OperationCanceledException"/>. A batch search applies it to each query, not to the batch.
     /// </summary>
     public int TimeoutMs { get; set; }
+
+    /// <summary>
+    /// What a search does when one of its legs fails. The default, <see cref="LegFailureMode.Degrade"/>, answers from the
+    /// other legs and reports the failure in <see cref="HybridSearchResponse.Legs"/>; <see cref="LegFailureMode.Throw"/>
+    /// throws <see cref="HybridSearchLegException"/>.
+    /// </summary>
+    /// <remarks>
+    /// Whatever the mode, the search throws when no leg that carries weight is left to answer: that is an outage, not an
+    /// empty result. An <see cref="ArgumentException"/> from a leg (a malformed filter, a vector of the wrong dimension) is
+    /// the caller's error and always reaches the caller as is.
+    /// </remarks>
+    public LegFailureMode LegFailure { get; set; }
 
     /// <summary>
     /// 양자화 검색 사용 여부 (Two-Stage 검색)
