@@ -136,6 +136,29 @@ public class LMSupplyRerankerServiceTests
     }
 
     [Fact]
+    public async Task RerankAsync_KeepsCutting_WhenACharacterTakesSeveralTokens_AndGivesUpOnAQueryThatFillsTheContext()
+    {
+        const int TokensPerCharacter = 3;
+        var model = Substitute.For<IRerankerModel>();
+        model.RerankAsync(Arg.Any<string>(), Arg.Any<IEnumerable<string>>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var documents = call.Arg<IEnumerable<string>>().ToList();
+                var tokens = TokensPerCharacter * (call.Arg<string>().Length + documents.Max(d => d.Length));
+                return tokens <= 512
+                    ? new List<RankedResult> { new(0, 0.9f, documents[0]) }
+                    : throw new global::LMSupply.Exceptions.ContextLengthExceededException(tokens, 512);
+            });
+        var service = new LMSupplyRerankerService(model, Substitute.For<ILogger<LMSupplyRerankerService>>());
+        var candidates = new List<RetrievalCandidate> { new() { Id = "long", Content = new string('a', 3_000), InitialRank = 1 } };
+
+        (await service.RerankAsync("query", candidates, cancellationToken: TestContext.Current.CancellationToken)).Should().ContainSingle();
+
+        var act = () => service.RerankAsync(new string('q', 600), candidates, cancellationToken: TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<global::LMSupply.Exceptions.ContextLengthExceededException>();
+    }
+
+    [Fact]
     public void GetModelInfo_ReturnsLocalModelInfo()
     {
         // Arrange
