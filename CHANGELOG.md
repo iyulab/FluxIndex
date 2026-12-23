@@ -5,12 +5,6 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
-
-### Changed
-- **Breaking by observation: the OpenAI-compatible embedding service sends a batch as one request.** `GenerateEmbeddingsBatchAsync` sent one request per text, one after the other, so indexing spent most of its time on round trips. It now sends up to 32 texts as an array and places the vectors by the `index` of each. A text the server refuses fails the request it is in, with the status code. **Migration**: set `MaxBatchSize` (`maxBatchSize` of `AddOpenAICompatibleEmbedding`) to 1 for a server that takes no array, or higher for one that takes more.
-- **A keyword search with a metadata filter no longer slows down with the size of the scope on SQLite.** The filter was resolved to its chunks again for every query term. It is resolved once per search now: over 40,000 chunks, all in the scope, a 12-term query went from 843 ms to 67 ms, and one scoped to a tenth of them from 216 ms to 24 ms. Results and scores are the same.
-
 ## [0.116.0] - 2026-12-23
 
 ### Added
@@ -19,6 +13,8 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 - **`HybridSearchOptions.KeywordQuery`** gives the keyword leg its own text while the vector leg embeds the query.
 
 ### Changed
+- **Breaking by observation: the OpenAI-compatible embedding service sends a batch as one request.** `GenerateEmbeddingsBatchAsync` sent one request per text, one after the other, so indexing spent most of its time on round trips. It now sends up to 32 texts as an array and places the vectors by the `index` of each. A text the server refuses fails the request it is in, with the status code. **Migration**: set `MaxBatchSize` (`maxBatchSize` of `AddOpenAICompatibleEmbedding`) to 1 for a server that takes no array, or higher for one that takes more.
+- **A keyword search with a metadata filter no longer slows down with the size of the scope on SQLite.** The filter was resolved to its chunks again for every query term. It is resolved once per search now: over 40,000 chunks, all in the scope, a 12-term query went from 843 ms to 67 ms, and one scoped to a tenth of them from 216 ms to 24 ms. Results and scores are the same.
 - **Breaking by observation: `HybridSearchAsync(keyword, query, …)` fuses like every other hybrid search.** The retriever and context method had a fusion of its own: RRF at a `vectorWeight` within 0.01 of 0.5, a weighted sum elsewhere, so a small step of the weight changed the method. It now runs `IHybridSearchService` with the weights you give and its per-query choice of method; scores and order can differ, and rows carry the stored chunk's index and token count. A leg that fails throws `HybridSearchLegException` with the cause inside. **Migration**: to fix the method, call `IHybridSearchService` with `KeywordQuery`, `FusionMethod` and the weights.
 - **Breaking by observation: a hybrid search whose vector leg failed beside an empty keyword index throws** `HybridSearchLegException` instead of returning no rows.
 
