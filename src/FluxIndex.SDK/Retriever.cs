@@ -5,7 +5,6 @@ using FluxIndex.Core.Domain.Entities;
 using FluxIndex.Core.Domain.Models;
 using DocumentChunkEntity = FluxIndex.Core.Domain.Entities.DocumentChunk;
 using DocumentChunkModel = FluxIndex.Core.Domain.Models.CacheDocumentChunk;
-using RankedResultCore = FluxIndex.Core.Domain.Models.RankedResult;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System;
@@ -51,7 +50,6 @@ public partial class Retriever
     }
 
     private readonly ICacheService? _cacheService;
-    private readonly IRankFusionService? _rankFusionService;
     private readonly IVectorQuantizer? _vectorQuantizer;
     private readonly ILogger<Retriever> _logger;
     private readonly RetrieverOptions _options;
@@ -104,7 +102,6 @@ public partial class Retriever
         IEmbeddingService embeddingService,
         RetrieverOptions options,
         ICacheService? cacheService = null,
-        IRankFusionService? rankFusionService = null,
         IVectorQuantizer? vectorQuantizer = null,
         ILogger<Retriever>? logger = null,
         IHybridSearchService? hybridSearchService = null,
@@ -119,7 +116,6 @@ public partial class Retriever
         _embeddingService = embeddingService;
         _options = options;
         _cacheService = cacheService;
-        _rankFusionService = rankFusionService; // ?? new RankFusionService();
         _vectorQuantizer = vectorQuantizer;
         _logger = logger ?? NullLogger<Retriever>.Instance;
         _hybridSearchService = hybridSearchService;
@@ -635,9 +631,7 @@ public partial class Retriever
         _ = VectorStore;
         var hybrid = await _hybridSearchService!.SearchAsync(query, hybridOptions, cancellationToken);
 
-        // A failed leg has been logged and is reported; only a silent one needs the hint.
-        if (!hybrid.IsDegraded)
-            WarnIfSparseLegContributedNothing(hybrid.Results, query);
+        LogIfKeywordLegContributedNothing(hybrid, query);
 
         var results = hybrid.Results.Select(r =>
         {
@@ -688,12 +682,14 @@ public partial class Retriever
     }
 
     /// <summary>
-    /// 하이브리드 검색 (키워드 + 벡터) with RRF fusion
+    /// 키워드와 질의를 따로 주는 하이브리드 검색: 키워드 레그는 <paramref name="keyword"/> 를, 벡터 레그는
+    /// <paramref name="query"/> 를 찾는다.
     /// </summary>
     /// <remarks>
-    /// 키워드 레그는 등록된 <c>IKeywordSearchService</c> 를 읽는다 — 영속 스토어가 키워드 인덱스를 등록하면
-    /// (예: SQLite) 재시작 뒤에도 그 인덱스를 본다. 기본 인메모리 BM25 만 등록된 경우에는 이 프로세스가 인덱싱한
-    /// 문서만 본다.
+    /// <see cref="IHybridSearchService"/> 가 답한다 — <see cref="SearchOptions.UseHybridSearch"/> 검색과 같은 융합이고,
+    /// 가중치는 <paramref name="vectorWeight"/> 와 <c>1 - vectorWeight</c>, 융합 방법은 서비스가 고른다. 결과 목록에는 레그
+    /// 보고를 실을 자리가 없으므로 레그가 실패하면 <see cref="HybridSearchLegException"/> 을 던진다. 레그 보고나 다른 융합이
+    /// 필요하면 <see cref="HybridSearchOptions.KeywordQuery"/> 를 채워 서비스를 직접 부른다.
     /// </remarks>
     public async Task<IEnumerable<VectorSearchResult>> HybridSearchAsync(
         string keyword,
@@ -707,7 +703,7 @@ public partial class Retriever
     }
 
     /// <summary>
-    /// 하이브리드 검색 (키워드 + 벡터) with RRF fusion (Phase 3: 진행률 모니터링 지원).
+    /// 키워드와 질의를 따로 주는 하이브리드 검색 (진행률 보고).
     /// 생략한 <paramref name="maxResults"/> 는 <see cref="RetrieverOptions.DefaultMaxResults"/>.
     /// </summary>
     public async Task<IEnumerable<VectorSearchResult>> HybridSearchAsync(
@@ -734,16 +730,31 @@ public partial class Retriever
         Dictionary<string, object>? filter,
         CancellationToken cancellationToken)
     {
+        if (_hybridSearchService is null)
+            throw new InvalidOperationException("Hybrid search needs an IHybridSearchService. The context builder registers one; pass one to the constructor otherwise.");
+
         var queryId = Guid.NewGuid().ToString();
         var startTime = DateTime.UtcNow;
+        var label = $"Hybrid: {keyword} | {query}";
+
+        void Report(int step, string status, string message, int resultsFound = 0) => progress?.Report(new SearchProgress
+        {
+            QueryId = queryId,
+            Query = label,
+            CurrentStep = step,
+            TotalSteps = 2,
+            ProgressPercentage = step * 50,
+            Status = status,
+            Message = message,
+            ResultsFound = resultsFound
+        });
 
         try
         {
-            // Phase 3: 이벤트 발생 - 검색 시작
             SearchStarted?.Invoke(this, new SearchStartedEventArgs
             {
                 QueryId = queryId,
-                Query = $"Hybrid: {keyword} | {query}",
+                Query = label,
                 SearchType = "Hybrid",
                 TopK = maxResults,
                 StartedAt = startTime,
@@ -756,137 +767,66 @@ public partial class Retriever
             });
 
             LogHybridSearch(_logger, keyword, query);
+            Report(0, "Starting", "Starting hybrid search");
 
-            // Phase 3: 진행률 보고 - 시작 (0%)
-            progress?.Report(new SearchProgress
+            var options = new HybridSearchOptions
             {
-                QueryId = queryId,
-                Query = $"Hybrid: {keyword} | {query}",
-                CurrentStep = 0,
-                TotalSteps = 4,
-                ProgressPercentage = 0,
-                Status = "Starting",
-                Message = "Starting hybrid search"
-            });
+                KeywordQuery = keyword,
+                MaxResults = maxResults,
+                VectorWeight = vectorWeight,
+                SparseWeight = 1.0 - vectorWeight,
+                Filters = filter ?? [],
+                LegFailure = LegFailureMode.Throw,
+            };
+            // Each leg looks deeper than the list that is returned, so a row both legs hold can still win.
+            options.VectorOptions.MaxResults = maxResults * 2;
+            options.SparseOptions.MaxResults = maxResults * 2;
 
-            // Phase 3: 진행률 보고 - 벡터 검색 (25%)
-            progress?.Report(new SearchProgress
+            Report(1, "Searching", "Searching the vector and keyword legs");
+
+            // The hybrid service reads the same store: bind it to the current identity first.
+            _ = VectorStore;
+            // Without a question the keyword is what is asked.
+            var response = await _hybridSearchService.SearchAsync(
+                string.IsNullOrWhiteSpace(query) ? keyword : query, options, cancellationToken);
+            LogIfKeywordLegContributedNothing(response, keyword);
+
+            var results = response.Results.Select(row => new VectorSearchResult
             {
-                QueryId = queryId,
-                Query = $"Hybrid: {keyword} | {query}",
-                CurrentStep = 1,
-                TotalSteps = 4,
-                ProgressPercentage = 25,
-                Status = "Vector Search",
-                Message = "Performing vector similarity search"
-            });
+                DocumentChunk = row.Chunk,
+                Score = row.FusedScore,
+                Rank = row.FusedRank,
+                Distance = 1.0 - row.VectorScore,
+                Metadata = row.Chunk.Metadata ?? new Dictionary<string, object>()
+            }).ToList();
 
-            // Perform vector search
-            // Unguarded legs: the fused result is guarded once by the public overload.
-            // Keyword-only: there is no vector leg, so the keyword leg alone ranks (explicitly, not by catching a failure).
-            var vectorResults = IsKeywordOnly
-                ? []
-                : await SearchResolvedAsync(query, progress: null, maxResults * 2, 0, filter, cancellationToken);
+            Report(2, "Completed", $"Found {results.Count} hybrid results", results.Count);
 
-            // Phase 3: 진행률 보고 - 키워드 검색 (50%)
-            progress?.Report(new SearchProgress
-            {
-                QueryId = queryId,
-                Query = $"Hybrid: {keyword} | {query}",
-                CurrentStep = 2,
-                TotalSteps = 4,
-                ProgressPercentage = 50,
-                Status = "Keyword Search",
-                Message = "Performing keyword search"
-            });
-
-            // Perform keyword search
-            var keywordResults = await KeywordSearchResolvedAsync(keyword, progress: null, maxResults * 2, filter, cancellationToken);
-
-            WarnIfKeywordLegContributedNothing(keywordResults, vectorResults, keyword);
-
-            // Phase 3: 진행률 보고 - 결과 통합 (75%)
-            progress?.Report(new SearchProgress
-            {
-                QueryId = queryId,
-                Query = $"Hybrid: {keyword} | {query}",
-                CurrentStep = 3,
-                TotalSteps = 4,
-                ProgressPercentage = 75,
-                Status = "Fusion",
-                Message = "Fusing results with RRF/weighted fusion"
-            });
-
-            // Use RRF fusion if weights are equal, otherwise use weighted fusion
-            if (_rankFusionService is null)
-                throw new InvalidOperationException("RankFusionService is required for hybrid search.");
-
-            IEnumerable<VectorSearchResult> combinedResults;
-
-            if (Math.Abs(vectorWeight - 0.5) < 0.01) // Equal weights, use RRF
-            {
-                var resultSets = new Dictionary<string, IEnumerable<RankedResultCore>>
-                {
-                    ["vector"] = ConvertToRankedResults(vectorResults, "vector"),
-                    ["keyword"] = ConvertToRankedResults(keywordResults, "keyword")
-                };
-
-                var fusedResults = _rankFusionService.FuseWithRRF(resultSets, k: 60, topN: maxResults);
-                combinedResults = ConvertFromRankedResults(fusedResults);
-            }
-            else // Use weighted fusion
-            {
-                var resultSets = new Dictionary<string, (IEnumerable<RankedResultCore> results, double weight)>
-                {
-                    ["vector"] = (ConvertToRankedResults(vectorResults, "vector"), vectorWeight),
-                    ["keyword"] = (ConvertToRankedResults(keywordResults, "keyword"), 1.0 - vectorWeight)
-                };
-
-                var fusedResults = _rankFusionService.FuseWithWeights(resultSets, topN: maxResults);
-                combinedResults = ConvertFromRankedResults(fusedResults);
-            }
-
-            var finalResults = combinedResults.ToList();
-
-            // Phase 3: 진행률 보고 - 완료 (100%)
-            progress?.Report(new SearchProgress
-            {
-                QueryId = queryId,
-                Query = $"Hybrid: {keyword} | {query}",
-                CurrentStep = 4,
-                TotalSteps = 4,
-                ProgressPercentage = 100,
-                Status = "Completed",
-                Message = $"Found {finalResults.Count} hybrid results",
-                ResultsFound = finalResults.Count
-            });
-
-            // Phase 3: 이벤트 발생 - 검색 완료
+            int CountOf(HybridLeg leg) => response.Legs.FirstOrDefault(report => report.Leg == leg)?.Count ?? 0;
             SearchCompleted?.Invoke(this, new SearchCompletedEventArgs
             {
                 QueryId = queryId,
-                Query = $"Hybrid: {keyword} | {query}",
+                Query = label,
                 SearchType = "Hybrid",
-                ResultsFound = finalResults.Count,
+                ResultsFound = results.Count,
                 RequestedTopK = maxResults,
                 ProcessingTime = DateTime.UtcNow - startTime,
                 Metadata = new Dictionary<string, object>
                 {
-                    ["vectorResults"] = vectorResults.Count(),
-                    ["keywordResults"] = keywordResults.Count(),
+                    ["vectorResults"] = CountOf(HybridLeg.Vector),
+                    ["keywordResults"] = CountOf(HybridLeg.Keyword),
                     ["vectorWeight"] = vectorWeight
                 }
             });
 
-            return finalResults;
+            return results;
         }
         catch (Exception ex)
         {
-            // Phase 3: 이벤트 발생 - 검색 실패
             SearchFailed?.Invoke(this, new SearchFailedEventArgs
             {
                 QueryId = queryId,
-                Query = $"Hybrid: {keyword} | {query}",
+                Query = label,
                 ErrorMessage = ex.Message,
                 Exception = ex
             });
@@ -1420,42 +1360,6 @@ public partial class Retriever
             CreatedAt = modelChunk.CreatedAt
         };
     }
-
-    private static IEnumerable<RankedResultCore> ConvertToRankedResults(IEnumerable<VectorSearchResult> searchResults, string source)
-    {
-        return searchResults.Select((r, index) => new RankedResultCore
-        {
-            Id = r.DocumentChunk.Id,
-            DocumentId = r.DocumentChunk.DocumentId,
-            ChunkId = r.DocumentChunk.Id,
-            Content = r.DocumentChunk.Content,
-            Score = (float)r.Score,
-            Rank = index + 1,
-            Source = source,
-            Metadata = r.Metadata
-        });
-    }
-
-    private static IEnumerable<VectorSearchResult> ConvertFromRankedResults(IEnumerable<RankedResultCore> rankedResults)
-    {
-        return rankedResults.Select(r => new VectorSearchResult
-        {
-            DocumentChunk = new DocumentChunkEntity  // Use entity directly
-            {
-                Id = r.ChunkId,
-                DocumentId = r.DocumentId,
-                Content = r.Content,
-                ChunkIndex = 0,
-                TokenCount = 0,
-                Metadata = r.Metadata ?? new Dictionary<string, object>()
-            },
-            Score = (float)r.Score,
-            Rank = r.Rank,
-            Distance = 0,
-            Metadata = r.Metadata ?? new Dictionary<string, object>()
-        });
-    }
-
 }
 
 

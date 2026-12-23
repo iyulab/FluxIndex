@@ -737,7 +737,6 @@ public class FluxIndexContextBuilder
         _services.TryAddScoped<IHybridSearchService, HybridSearchService>();
         // HybridSearchOptions.EnableDynamicAlphaTuning needs it; without it the option has nothing to run.
         CoreServiceExtensions.AddDynamicAlphaTuning(_services);
-        _services.TryAddScoped<IRankFusionService, RankFusionService>();
 
         // Register Small-to-Big services
         _services.TryAddScoped<ISmallToBigRetriever, SmallToBigRetriever>();
@@ -759,7 +758,6 @@ public class FluxIndexContextBuilder
             // EnableSearchCache = false means the retriever caches nothing — neither search results nor documents.
             var cacheService = _options.Cache.EnableSearchCache ? serviceProvider.GetService<ICacheService>() : null;
             var loggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
-            var rankFusionService = serviceProvider.GetService<IRankFusionService>();
             var vectorQuantizer = serviceProvider.GetService<IVectorQuantizer>();
 
             // Auto-detection services (optional - null if not registered)
@@ -778,7 +776,6 @@ public class FluxIndexContextBuilder
                 embeddingService,
                 _retrieverOptions,
                 cacheService,
-                rankFusionService,
                 vectorQuantizer,
                 loggerFactory.CreateLogger<Retriever>(),
                 hybridSearchService,

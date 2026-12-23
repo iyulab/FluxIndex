@@ -109,7 +109,7 @@ public class RetrieverRagSecurityTests
         var keyword = Substitute.For<IKeywordSearchService>();
         ReturnFromKeywordIndex(keyword, CleanChunk(), PoisonedChunk());
         var pipeline = new CountingPipeline(new IndirectInjectionDetector());
-        var (retriever, mocks) = CreateRetriever(ragSecurityPipeline: pipeline, keywordSearchService: keyword, rankFusion: true);
+        var (retriever, mocks) = CreateRetriever(ragSecurityPipeline: pipeline, keywordSearchService: keyword);
         ReturnFromVectorStore(mocks.VectorStore, CleanChunk(), PoisonedChunk());
 
         var results = (await retriever.HybridSearchAsync("instructions", "find documents", cancellationToken: TestContext.Current.CancellationToken)).ToList();
@@ -238,7 +238,6 @@ public class RetrieverRagSecurityTests
             IRAGSecurityPipeline? ragSecurityPipeline,
             ICacheService? cacheService = null,
             IKeywordSearchService? keywordSearchService = null,
-            bool rankFusion = false,
             IVectorStore? vectorStore = null)
     {
         vectorStore ??= Substitute.For<IVectorStore>();
@@ -253,7 +252,8 @@ public class RetrieverRagSecurityTests
             embeddingService,
             new RetrieverOptions(),
             cacheService: cacheService,
-            rankFusionService: rankFusion ? new RankFusionService() : null,
+            hybridSearchService: keywordSearchService is null ? null : new HybridSearchService(
+                vectorStore, keywordSearchService, embeddingService, NullLogger<HybridSearchService>.Instance),
             keywordSearchService: keywordSearchService,
             retrievalGuard: ragSecurityPipeline is null ? null : new FluxGuardRetrievalGuard(ragSecurityPipeline));
 

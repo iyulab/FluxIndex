@@ -465,16 +465,23 @@ public partial class HybridSearchService : IHybridSearchService
         }
     }
 
-    private Task<(IReadOnlyList<SparseSearchResult> Rows, HybridLegReport Report)> ExecuteSparseSearchAsync(
+    private async Task<(IReadOnlyList<SparseSearchResult> Rows, HybridLegReport Report)> ExecuteSparseSearchAsync(
         string query,
         HybridSearchOptions options,
         CancellationToken cancellationToken)
     {
         var keywordOptions = ToKeywordSearchOptions(options);
 
-        return HybridLegs.RunAsync<SparseSearchResult>(HybridLeg.Keyword, async ct =>
+        var keywordQuery = string.IsNullOrWhiteSpace(options.KeywordQuery) ? query : options.KeywordQuery;
+        var indexIsEmpty = false;
+
+        var (rows, report) = await HybridLegs.RunAsync<SparseSearchResult>(HybridLeg.Keyword, async ct =>
         {
-            var keywordResults = await _keywordSearchService.SearchAsync(query, keywordOptions, ct);
+            var keywordResults = await _keywordSearchService.SearchAsync(keywordQuery, keywordOptions, ct);
+
+            // No row is either "nothing matches" or "there is nothing to match against"; the caller cannot tell them apart.
+            if (keywordResults.Count == 0)
+                indexIsEmpty = await _keywordSearchService.IsEmptyAsync(ct);
 
             return keywordResults.Select(result => new SparseSearchResult
             {
@@ -484,6 +491,10 @@ public partial class HybridSearchService : IHybridSearchService
                 TermFrequencies = result.TermFrequencies
             }).ToArray();
         }, _logger, cancellationToken);
+
+        return indexIsEmpty && report.Status == HybridLegStatus.Completed
+            ? (rows, new HybridLegReport(HybridLeg.Keyword, HybridLegStatus.IndexEmpty, 0))
+            : (rows, report);
     }
 
     /// <summary>

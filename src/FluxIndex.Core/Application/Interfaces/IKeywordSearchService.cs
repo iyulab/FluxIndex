@@ -209,6 +209,14 @@ public interface IKeywordSearchService
     Task<KeywordIndexStatistics> GetStatisticsAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Whether the index holds no document, so that no query can match. Hybrid search asks after a keyword leg found nothing
+    /// and reports <see cref="Domain.Models.HybridLegStatus.IndexEmpty"/>. The default reads
+    /// <see cref="GetStatisticsAsync"/>; override it when the document count is cheaper to get on its own.
+    /// </summary>
+    async Task<bool> IsEmptyAsync(CancellationToken cancellationToken = default)
+        => (await GetStatisticsAsync(cancellationToken).ConfigureAwait(false)).TotalDocuments == 0;
+
+    /// <summary>
     /// Completes when the maintenance the index started on opening has finished. For a relational index that is the
     /// re-tokenization of its stored chunks after it was opened under a different analyzer or field set
     /// (<see cref="KeywordIndexStatistics.Rebuild"/>), which runs in the background so that opening does not wait for it.

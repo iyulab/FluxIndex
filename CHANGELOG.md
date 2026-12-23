@@ -5,6 +5,22 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Hybrid search says when its keyword index is empty.** The keyword leg reports `HybridLegStatus.IndexEmpty` instead of `Completed` with a count of 0 when the index holds no document, so "nothing matches" and "there was nothing to search" no longer look alike. The warning in the log is written only for that case and no longer blames an in-process index when a persisted one simply had no match. A keyword backend of your own can override `IKeywordSearchService.IsEmptyAsync`; the default reads its statistics.
+- **`HybridSearchOptions.KeywordQuery`** gives the keyword leg its own text while the vector leg embeds the query.
+
+### Changed
+- **Breaking by observation: `HybridSearchAsync(keyword, query, …)` fuses like every other hybrid search.** The retriever and context method had a fusion of its own: RRF at a `vectorWeight` within 0.01 of 0.5, a weighted sum elsewhere, so a small step of the weight changed the method. It now runs `IHybridSearchService` with the weights you give and its per-query choice of method; scores and order can differ, and rows carry the stored chunk's index and token count. A leg that fails throws `HybridSearchLegException` with the cause inside. **Migration**: to fix the method, call `IHybridSearchService` with `KeywordQuery`, `FusionMethod` and the weights.
+- **Breaking by observation: a hybrid search whose vector leg failed beside an empty keyword index throws** `HybridSearchLegException` instead of returning no rows.
+
+### Removed
+- **Breaking: `IRankFusionService` and `RankFusionService`**, the second fusion, and the `rankFusionService` parameter of the `Retriever` constructor. **Migration**: `HybridFusion.Fuse` or `IHybridSearchService`.
+
+### Fixed
+- **The guide describes the current behaviour**: Korean text is matched by character pairs, `AddSQLiteStorage()` suits a few thousand chunks, and the hybrid example is not RRF.
+
 ## [0.115.0] - 2026-12-23
 
 ### Changed

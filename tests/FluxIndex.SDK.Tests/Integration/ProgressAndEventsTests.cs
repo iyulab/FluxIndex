@@ -446,22 +446,19 @@ public class ProgressAndEventsTests
         return (indexer, (vectorStore, documentRepository, embeddingService, chunkingService));
     }
 
-    private (Retriever retriever, (IVectorStore VectorStore, IDocumentRepository DocumentRepository, IEmbeddingService EmbeddingService, IRankFusionService RankFusion) mocks) CreateRetriever()
+    private (Retriever retriever, (IVectorStore VectorStore, IDocumentRepository DocumentRepository, IEmbeddingService EmbeddingService) mocks) CreateRetriever()
     {
         var vectorStore = Substitute.For<IVectorStore>();
         var documentRepository = Substitute.For<IDocumentRepository>();
         var embeddingService = Substitute.For<IEmbeddingService>();
-        var rankFusion = Substitute.For<IRankFusionService>();
 
         var retriever = new Retriever(
             vectorStore,
             documentRepository,
             embeddingService,
-            new RetrieverOptions(),
-            null,
-            rankFusion);
+            new RetrieverOptions());
 
-        return (retriever, (vectorStore, documentRepository, embeddingService, rankFusion));
+        return (retriever, (vectorStore, documentRepository, embeddingService));
     }
 
     private Document CreateTestDocument()

@@ -26,6 +26,13 @@ public enum HybridLegStatus
 
     /// <summary>The leg was not run because this service has none: a keyword-only context has no vector leg.</summary>
     NotAvailable = 2,
+
+    /// <summary>
+    /// The keyword leg found nothing because its index holds no document at all, so no query could have matched: an
+    /// in-process index after a restart, documents indexed with keyword indexing off, or nothing indexed yet. The rows come
+    /// from the other legs.
+    /// </summary>
+    IndexEmpty = 3,
 }
 
 /// <summary>What a hybrid search does when a leg fails (<see cref="HybridSearchOptions.LegFailure"/>).</summary>

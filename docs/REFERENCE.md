@@ -269,6 +269,14 @@ if (response.IsDegraded)
 | No leg that carries weight answered | `HybridSearchLegException` | `HybridSearchLegException` |
 | Keyword-only context (no embedding service) | vector leg `NotAvailable`, not a failure | the same |
 | A leg answered with no rows | `Completed`, `Count` 0 | the same |
+| The keyword index holds no document | keyword leg `IndexEmpty`, results of the rest, `IsDegraded` stays `false` | the same |
+
+`IndexEmpty` is not an answer: when the vector leg fails beside an empty keyword index, the search throws. An empty index is
+the normal state of an in-process keyword index after a restart, and of documents indexed with `IndexKeyword` off.
+
+**Two texts.** `HybridSearchOptions.KeywordQuery` gives the keyword leg its own text (the exact term) while the vector leg
+embeds the query. `context.Retriever.HybridSearchAsync(keyword, query, vectorWeight: 0.7)` is the short form of it: the same
+service and the same fusion, with weights 0.7 / 0.3. It returns rows only, so it throws when a leg fails.
 
 `FusionMethod.Product` and `HarmonicMean` need both text legs whatever their weights, so a failure of either throws. An `ArgumentException` from a
 leg (a filter it cannot apply) is a caller error and always reaches you as it is. From the SDK,

@@ -15,9 +15,10 @@ public class SearchResponse
     public Dictionary<string, object> Metadata { get; set; } = new();
 
     /// <summary>
-    /// What each leg of a hybrid search did: completed, failed or not available, and how many candidates it found. Empty for
-    /// a vector-only search, whose failure is an exception. Check <see cref="IsDegraded"/> before you read few results as
-    /// "nothing else matches".
+    /// What each leg of a hybrid search did: completed, failed, not available or searching an empty index, and how many
+    /// candidates it found. Empty for a vector-only search, whose failure is an exception. Before you read few results as
+    /// "nothing else matches", check <see cref="IsDegraded"/> and a keyword leg that reports
+    /// <see cref="Core.Domain.Models.HybridLegStatus.IndexEmpty"/>.
     /// </summary>
     public IReadOnlyList<Core.Domain.Models.HybridLegReport> Legs { get; set; } = [];
 

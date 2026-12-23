@@ -2765,6 +2765,15 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
     #region Statistics and maintenance
 
     /// <inheritdoc />
+    public async Task<bool> IsEmptyAsync(CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await GetStatValueAsync(connection, "total_documents", cancellationToken).ConfigureAwait(false) <= 0;
+    }
+
+    /// <inheritdoc />
     public async Task<KeywordIndexStatistics> GetStatisticsAsync(CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);

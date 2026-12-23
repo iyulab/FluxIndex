@@ -244,6 +244,13 @@ public record HybridSearchOptions
         GraphOptions?.Filters is { Count: > 0 } own ? own : Filters;
 
     /// <summary>
+    /// The text the keyword leg searches for when it should differ from the query: the exact term next to a question in
+    /// natural language. Null or blank (the default) searches the query itself. The vector and graph legs and the per-query
+    /// choice of fusion read the query.
+    /// </summary>
+    public string? KeywordQuery { get; set; }
+
+    /// <summary>
     /// 최소 융합 점수
     /// </summary>
     public double MinFusedScore { get; set; }

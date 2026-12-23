@@ -59,6 +59,58 @@ public class HybridLegReportTests
         Assert.Equal(5, response.Results.Count);
     }
 
+    private void EmptyKeyword(bool indexIsEmpty)
+    {
+        _keyword.SearchAsync(Arg.Any<string>(), Arg.Any<KeywordSearchOptions>(), Arg.Any<CancellationToken>()).Returns([]);
+        _keyword.IsEmptyAsync(Arg.Any<CancellationToken>()).Returns(indexIsEmpty);
+    }
+
+    [Theory]
+    [InlineData(true, HybridLegStatus.IndexEmpty)]
+    [InlineData(false, HybridLegStatus.Completed)]
+    public async Task No_keyword_row_says_whether_the_index_held_anything(bool indexIsEmpty, HybridLegStatus expected)
+    {
+        EmptyKeyword(indexIsEmpty);
+
+        var response = await Service().SearchAsync("q", Rrf(), Ct);
+
+        Assert.Equal(new(HybridLeg.Keyword, expected, 0), response.Legs[1]);
+        Assert.False(response.IsDegraded);
+        Assert.Equal(3, response.Results.Count);
+    }
+
+    [Fact]
+    public async Task An_empty_index_is_not_an_answer_when_the_vector_leg_failed()
+    {
+        FailEmbedding();
+        EmptyKeyword(indexIsEmpty: true);
+
+        await Assert.ThrowsAsync<HybridSearchLegException>(() => Service().SearchAsync("q", Rrf(), Ct));
+    }
+
+    [Fact]
+    public async Task The_index_is_asked_whether_it_is_empty_only_when_no_row_came()
+    {
+        await Service().SearchAsync("q", Rrf(), Ct);
+
+        await _keyword.DidNotReceive().IsEmptyAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("exact term", "exact term")]
+    [InlineData(" ", "a question")]
+    [InlineData(null, "a question")]
+    public async Task KeywordQuery_is_what_the_keyword_leg_searches(string? keywordQuery, string searched)
+    {
+        var options = Rrf();
+        options.KeywordQuery = keywordQuery;
+
+        await Service().SearchAsync("a question", options, Ct);
+
+        await _keyword.Received(1).SearchAsync(searched, Arg.Any<KeywordSearchOptions>(), Arg.Any<CancellationToken>());
+        await _embedding.Received(1).GenerateQueryEmbeddingAsync("a question", Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task A_failed_keyword_leg_is_reported_beside_the_vector_rows()
     {

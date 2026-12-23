@@ -5,7 +5,6 @@ using FluxIndex.Core.Domain.Entities;
 using FluxIndex.Core.Domain.Models;
 using DocumentChunkEntity = FluxIndex.Core.Domain.Entities.DocumentChunk;
 using DocumentChunkModel = FluxIndex.Core.Domain.Models.CacheDocumentChunk;
-using RankedResultCore = FluxIndex.Core.Domain.Models.RankedResult;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System;

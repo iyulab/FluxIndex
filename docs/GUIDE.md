@@ -58,7 +58,8 @@ Best for:
 - Development and testing
 - Edge AI deployment
 - Single-machine applications
-- Up to ~1M vectors
+- A few thousand chunks with `AddSQLiteStorage()`, which compares the query with every vector (p50 6.6 s at 43,293 chunks);
+  beyond that use the sqlite-vec store (`services.AddSQLiteVecVectorStore(…)`), measured in the [README](../README.md)
 
 ### Quick Start
 
@@ -191,16 +192,17 @@ to has nothing to match.
 | Qdrant / other vector stores | process memory | ❌ |
 
 On the in-memory path the index holds only what the current process indexed, so after a restart the
-keyword leg contributes nothing and hybrid search silently becomes vector-only. Since 0.21.5 that
-degradation is logged once rather than passing unnoticed.
+keyword leg contributes nothing and hybrid search ranks by vectors alone. The response says so: the
+keyword leg reports `HybridLegStatus.IndexEmpty`, and a warning is logged.
 
 **Ranking is identical across the SQL backends.** The scoring, the tokenizer and the schema are one
 shared implementation; each backend supplies only its SQL dialect. Scores are therefore comparable
 between SQLite and PostgreSQL, and a defect fixed in one is fixed in both.
 
 **Tokenization** splits on non-word characters, drops single characters and English stop words, and
-lower-cases. A Hangul run is never split (`\w` covers Hangul in .NET), so Korean matches on whole
-tokens: `착수계약서` matches `착수계약서`, not `착수계`.
+lower-cases. A Hangul or Han run is indexed as overlapping pairs of characters by the default analyzer
+(`CjkBigramTextAnalyzer`), so `착수계` finds `착수계약서`. How to choose another analyzer, and what each one
+trades, is under «Choosing the analyzer» in the README.
 
 **Replacing the backend** is a `TryAdd`-friendly registration — register your own
 `IKeywordSearchService` before `Build()` and it wins over the built-in one.
@@ -592,7 +594,8 @@ var vectorResults = await context.Retriever.SearchAsync(query, maxResults: 10);
 // index is persisted next to the vectors, so this keeps working after a restart.
 var keywordResults = await context.Retriever.KeywordSearchAsync(keyword, maxResults: 10);
 
-// Hybrid (Vector + BM25 with RRF)
+// Hybrid (vector + BM25): the keyword leg searches `keyword`, the vector leg embeds `query`.
+// Same fusion as a SearchOptions.UseHybridSearch search with these weights.
 var hybridResults = await context.Retriever.HybridSearchAsync(
     keyword: "machine learning",
     query: "How does machine learning work?",
