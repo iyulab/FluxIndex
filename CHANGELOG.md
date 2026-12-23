@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.116.0] - 2026-12-23
 
 ### Added
 - **Hybrid search says when its keyword index is empty.** The keyword leg reports `HybridLegStatus.IndexEmpty` instead of `Completed` with a count of 0 when the index holds no document, so "nothing matches" and "there was nothing to search" no longer look alike. The warning in the log is written only for that case and no longer blames an in-process index when a persisted one simply had no match. A keyword backend of your own can override `IKeywordSearchService.IsEmptyAsync`; the default reads its statistics.
