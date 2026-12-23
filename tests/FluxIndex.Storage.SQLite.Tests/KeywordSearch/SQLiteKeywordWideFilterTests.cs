@@ -68,6 +68,28 @@ public sealed class SQLiteKeywordWideFilterTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A term with fewer postings than the filter accepts chunks is tested in memory, a more common one in SQL. One query
+    /// with both has to score exactly like the unfiltered search, less the chunks outside the scope.
+    /// </summary>
+    [Fact]
+    public async Task AFilteredSearch_ScoresRareAndCommonTermsLikeTheUnfilteredOne()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var service = Create();
+        await service.IndexChunksAsync(
+            Enumerable.Range(0, 40).Select(i => Chunk(i, i % 5 == 0 ? "alpha zebra crossing" : "alpha budget review", i % 4 == 0 ? "a" : "b")), ct);
+
+        var everything = await service.SearchAsync("alpha zebra", new KeywordSearchOptions { MaxResults = 50 }, ct);
+        var scoped = await service.SearchAsync("alpha zebra",
+            new KeywordSearchOptions { MaxResults = 50, MetadataFilter = new Dictionary<string, object> { ["group"] = "a" } }, ct);
+
+        scoped.Should().HaveCount(10, "«alpha» is in all 40 chunks and the filter accepts 10");
+        scoped.Count(r => r.MatchedTerms.Contains("zebra")).Should().Be(2, "«zebra» is in 8 chunks, 2 of them in the scope");
+        scoped.Select(r => (r.Chunk.Id, r.Score)).Should().BeEquivalentTo(
+            everything.Where(r => int.Parse(r.Chunk.Id.Substring(1)) % 4 == 0).Select(r => (r.Chunk.Id, r.Score)));
+    }
+
     [Fact]
     public async Task AWideFilterThatAcceptsNothing_ReturnsNothing()
     {

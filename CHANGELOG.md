@@ -9,6 +9,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Changed
 - **Breaking by observation: the OpenAI-compatible embedding service sends a batch as one request.** `GenerateEmbeddingsBatchAsync` sent one request per text, one after the other, so indexing spent most of its time on round trips. It now sends up to 32 texts as an array and places the vectors by the `index` of each. A text the server refuses fails the request it is in, with the status code. **Migration**: set `MaxBatchSize` (`maxBatchSize` of `AddOpenAICompatibleEmbedding`) to 1 for a server that takes no array, or higher for one that takes more.
+- **A keyword search with a metadata filter no longer slows down with the size of the scope on SQLite.** The filter was resolved to its chunks again for every query term. It is resolved once per search now: over 40,000 chunks, all in the scope, a 12-term query went from 843 ms to 67 ms, and one scoped to a tenth of them from 216 ms to 24 ms. Results and scores are the same.
 
 ## [0.116.0] - 2026-12-23
 

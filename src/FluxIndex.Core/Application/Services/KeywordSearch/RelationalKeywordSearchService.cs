@@ -389,19 +389,19 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
         var fieldAverageLengths = await LoadFieldAverageLengthsAsync(connection, cancellationToken).ConfigureAwait(false);
         var scores = new Dictionary<string, ScoreAccumulator>(StringComparer.Ordinal);
 
-        // A wide filter — a whole vault's document ids, say — is resolved to its chunk set once and the
-        // postings are tested against that set as they are read. Carried in SQL it is bound and
-        // resolved again by every statement below, two per query term, and its value list can outgrow
-        // the backend's parameter limit. A narrow filter stays in SQL, where it keeps the postings of a
-        // common term from being read at all. Scoring and the top-N cut happen after either, so the
-        // results are the same.
+        // Carried in SQL, a filter is resolved to its chunk set again by every statement below, one or two per query
+        // term. So the set is read once, and each term then takes the cheaper way: a term with fewer postings than the
+        // set has chunks reads its postings and tests them here, and a more common term leaves the filter in SQL, where
+        // it keeps most of the postings from being read. Scoring and the top-N cut happen after either, so the results
+        // are the same. A filter with a long value list - a whole vault's document ids, say - never goes into SQL per
+        // term: the list can outgrow the backend's parameter limit.
         HashSet<string>? acceptedChunks = null;
-        if (metadataFilter is not null && metadataFilter.Sum(f => f.Accepted.Count) > WideFilterThreshold)
+        var longValueList = metadataFilter is not null && metadataFilter.Sum(f => f.Accepted.Count) > WideFilterThreshold;
+        if (metadataFilter is not null && (longValueList || terms.Count > 1 || Fields.Fields.Count > 0))
         {
             acceptedChunks = await ResolveAcceptedChunksAsync(connection, metadataFilter, cancellationToken).ConfigureAwait(false);
             if (acceptedChunks.Count == 0)
                 return [];
-            metadataFilter = null;
         }
 
         foreach (var term in terms)
@@ -411,6 +411,8 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                 continue;
 
             var idf = ComputeIdf(totalDocs, documentFrequency);
+            var testHere = acceptedChunks is not null && (longValueList || documentFrequency <= acceptedChunks.Count);
+            var sqlFilter = testHere ? null : metadataFilter;
 
             // Everything the index knows about this term per chunk — the body posting and any field
             // postings — is collected first and scored once, so a chunk matched in its title and its
@@ -419,7 +421,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
 
             await using (var postingCmd = connection.CreateCommand())
             {
-                var (scopeJoin, metadataPredicate) = BuildScope(postingCmd, "p", options, metadataFilter);
+                var (scopeJoin, metadataPredicate) = BuildScope(postingCmd, "p", options, sqlFilter);
                 postingCmd.CommandText =
                     "SELECT p.chunk_id, p.term_frequency, p.document_length " +
                     $"FROM bm25_postings p{scopeJoin} WHERE p.term_id = @termId{metadataPredicate}";
@@ -429,7 +431,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                 while (await postingReader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
                     var chunkId = postingReader.GetString(0);
-                    if (acceptedChunks is not null && !acceptedChunks.Contains(chunkId))
+                    if (testHere && !acceptedChunks!.Contains(chunkId))
                         continue;
                     evidence[chunkId] = new TermEvidence
                     {
@@ -442,7 +444,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
             if (Fields.Fields.Count > 0)
             {
                 await using var fieldCmd = connection.CreateCommand();
-                var (scopeJoin, metadataPredicate) = BuildScope(fieldCmd, "f", options, metadataFilter);
+                var (scopeJoin, metadataPredicate) = BuildScope(fieldCmd, "f", options, sqlFilter);
                 var fieldPredicate = BuildFieldPredicate(fieldCmd, "f.field");
                 fieldCmd.CommandText =
                     "SELECT f.chunk_id, f.field, f.term_frequency, f.field_length, f.document_length " +
@@ -453,7 +455,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                 while (await fieldReader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
                     var chunkId = fieldReader.GetString(0);
-                    if (acceptedChunks is not null && !acceptedChunks.Contains(chunkId))
+                    if (testHere && !acceptedChunks!.Contains(chunkId))
                         continue;
                     var field = fieldReader.GetString(1);
                     var fieldTf = fieldReader.GetInt32(2);
@@ -646,16 +648,16 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
         public int FieldTf;
     }
 
-    /// <summary>Accepted values above which a metadata filter is resolved once instead of carried in SQL.</summary>
+    /// <summary>Accepted values above which a metadata filter is never carried in the SQL of a term.</summary>
     private const int WideFilterThreshold = 256;
 
-    /// <summary>Values bound per statement while resolving a wide filter — under every backend's parameter limit.</summary>
+    /// <summary>Values bound per statement while resolving a filter — under every backend's parameter limit.</summary>
     private const int FilterValueBatchSize = 900;
 
     /// <summary>
     /// The chunks a metadata filter accepts: for each key, the chunks carrying any accepted value;
     /// across keys, the intersection. <see cref="FilterKeys.DocumentId"/> reads the chunk's own document id,
-    /// as <see cref="BuildMetadataPredicate"/> does for a narrow filter.
+    /// as <see cref="BuildMetadataPredicate"/> does.
     /// </summary>
     private async Task<HashSet<string>> ResolveAcceptedChunksAsync(
         DbConnection connection,
