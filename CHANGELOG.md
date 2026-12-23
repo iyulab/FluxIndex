@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.115.0] - 2026-12-23
 
 ### Changed
 - **Breaking: a small-to-big search keeps every hit its hybrid search found.** `RelevanceScore` was the share of the query's words that appear letter for letter in the chunk, and the default `MinRelevanceScore` of 0.1 dropped the rest: a chunk found by meaning alone, a word next to punctuation, a Korean noun with a particle. It is now the hybrid search's fused score, the results are in that order, and `MinRelevanceScore` defaults to 0. Adaptive search's `TwoStage` strategy and the agentic router's `SmallToBig` strategy answer with those hits too. **Migration**: remove a `MinRelevanceScore` tuned to the old score, and expect more results.
@@ -20,6 +20,9 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Removed
 - **Breaking: `QdrantHybridSearchService`.** **Migration**: construct `HybridSearchService` (namespace `FluxIndex.Core.Application.Services`) with the `QdrantVectorStore`, or resolve `IHybridSearchService`.
+
+### Dependencies
+- Re-pinned sibling package(s) `FileFlux` 0.72.1 -> 0.73.0.
 
 ## [0.114.0] - 2026-12-22
 
