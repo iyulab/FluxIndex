@@ -87,7 +87,7 @@ public interface IVectorStore
     /// ids are not derived from the document.
     /// </para>
     /// <para>
-    /// The write is atomic where the backend offers a transaction (the sqlite-vec and PostgreSQL stores). The default implementation
+    /// The write is atomic where the backend offers a transaction (the sqlite-vec, PostgreSQL and quantized stores). The default implementation
     /// stores the new chunks first and then deletes the old ones that are not among them, so an interrupted call leaves
     /// a document duplicated rather than missing — calling it again repairs it.
     /// </para>

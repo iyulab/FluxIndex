@@ -127,6 +127,11 @@ public static class ServiceCollectionExtensions
         if (services.All(descriptor => descriptor.ServiceType != typeof(IVectorQuantizer)))
         {
             services.AddVectorQuantization();
+
+            // Sized for the vectors this store holds: a quantizer refuses any other length, so with its own default every
+            // embedding of another size was stored without a quantized copy. An AddVectorQuantization that follows still wins.
+            services.AddOptions<QuantizationOptions>()
+                .Configure<IOptions<PostgreSQLQuantizedOptions>>((quantization, store) => quantization.Dimension = store.Value.EmbeddingDimensions);
         }
 
         // Register quantized vector store (implements both interfaces)

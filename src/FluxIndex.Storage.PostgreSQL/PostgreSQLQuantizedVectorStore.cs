@@ -117,6 +117,73 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
         return ids;
     }
 
+    /// <inheritdoc cref="IVectorStore.ReplaceDocumentsAsync"/>
+    /// <remarks>
+    /// One transaction over the vectors and their quantized copies: a reader sees every old chunk or every new one, and an
+    /// interrupted call changes nothing. Overlapping calls for the same document wait for each other.
+    /// </remarks>
+    public async Task<IReadOnlyList<string>> ReplaceDocumentsAsync(
+        IReadOnlyCollection<string> documentIds,
+        IReadOnlyList<DocumentChunk> chunks,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        ArgumentNullException.ThrowIfNull(chunks);
+
+        var replaced = documentIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
+        var ids = chunks.Select(ResolveChunkId).ToList();
+
+        // Of two chunks with one storage key the last wins, as when they are stored one after the other.
+        var byKey = new Dictionary<Guid, DocumentChunk>();
+        foreach (var chunk in chunks)
+            byKey[ChunkStorageId.ToStorageGuid(ResolveChunkId(chunk))] = chunk;
+        var quantized = await QuantizeForStoreAsync(byKey.Values, cancellationToken);
+
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        await PostgreSQLVectorStore.LockDocumentsAsync(context, replaced, cancellationToken);
+
+        var previous = await context.Vectors.AsNoTracking().Where(v => replaced.Contains(v.DocumentId)).ToListAsync(cancellationToken);
+        await DeleteRowsCoreAsync(context, previous, previous.SelectMany(QuantizedChunkKeys), cancellationToken);
+
+        foreach (var (key, chunk) in byKey)
+        {
+            var chunkId = ResolveChunkId(chunk);
+            await UpsertRowAsync(context, chunk, chunkId, key, cancellationToken);
+            if (quantized.TryGetValue(chunkId, out var vector))
+                context.QuantizedVectors.Add(CreateQuantizedEntity(chunkId, vector));
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return ids;
+    }
+
+    /// <summary>
+    /// The quantized embeddings <paramref name="chunks"/> are stored with, by chunk id: none when quantizing on store is
+    /// off, and none when it fails - the chunks are stored without them, as on every other write.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, QuantizedVector>> QuantizeForStoreAsync(IReadOnlyCollection<DocumentChunk> chunks, CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<string, QuantizedVector>(StringComparer.Ordinal);
+        var embedded = chunks.Where(c => c.Embedding != null).ToList();
+        if (!_options.AutoQuantizeOnStore || embedded.Count == 0)
+            return result;
+
+        try
+        {
+            var quantized = await _quantizer.QuantizeBatchAsync(embedded.Select(c => c.Embedding!), cancellationToken);
+            foreach (var (chunk, vector) in embedded.Zip(quantized))
+                result[ResolveChunkId(chunk)] = vector;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            LogBatchQuantizeFailed(_logger, ex);
+        }
+
+        return result;
+    }
+
     public async Task<DocumentChunk?> GetAsync(string id, CancellationToken cancellationToken = default)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -192,7 +259,11 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
             .Where(r => r.Similarity >= minScore)
             .OrderByDescending(r => r.Similarity)
             .Take(topK)
-            .Select(r => r.Chunk)
+            .Select(r =>
+            {
+                r.Chunk.Score = (float)r.Similarity;
+                return r.Chunk;
+            })
             .ToList();
     }
 
@@ -227,13 +298,23 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
     private static async Task<bool> DeleteRowsAsync(
         FluxIndexQuantizedDbContext context, IReadOnlyList<QuantizedVectorEntity> rows, IEnumerable<string> quantizedKeys, CancellationToken cancellationToken)
     {
-        var ids = rows.Select(r => r.Id).ToList();
-        var keys = quantizedKeys.Distinct(StringComparer.Ordinal).ToList();
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-        var deleted = await context.Vectors.Where(v => ids.Contains(v.Id)).ExecuteDeleteAsync(cancellationToken);
-        await context.QuantizedVectors.Where(q => keys.Contains(q.ChunkId)).ExecuteDeleteAsync(cancellationToken);
+        var deleted = await DeleteRowsCoreAsync(context, rows, quantizedKeys, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return deleted > 0;
+    }
+
+    private static async Task<int> DeleteRowsCoreAsync(
+        FluxIndexQuantizedDbContext context, IReadOnlyList<QuantizedVectorEntity> rows, IEnumerable<string> quantizedKeys, CancellationToken cancellationToken)
+    {
+        if (rows.Count == 0)
+            return 0;
+
+        var ids = rows.Select(r => r.Id).ToList();
+        var keys = quantizedKeys.Distinct(StringComparer.Ordinal).ToList();
+        var deleted = await context.Vectors.Where(v => ids.Contains(v.Id)).ExecuteDeleteAsync(cancellationToken);
+        await context.QuantizedVectors.Where(q => keys.Contains(q.ChunkId)).ExecuteDeleteAsync(cancellationToken);
+        return deleted;
     }
 
     /// <inheritdoc />

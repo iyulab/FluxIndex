@@ -61,12 +61,15 @@ public sealed class SearchPathAndReplaceTests : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task Overlapping_replacements_leave_one_version_and_a_reader_never_sees_two_or_none()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Overlapping_replacements_leave_one_version_and_a_reader_never_sees_two_or_none(bool quantized)
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var provider = Start(_container.GetConnectionString());
-        var store = provider.GetRequiredService<IVectorStore>();
+        await using var provider = Start(_container.GetConnectionString(), quantized: quantized);
+        await using var scope = provider.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IVectorStore>();
         const int chunksPerVersion = 5;
         await store.ReplaceDocumentsAsync(["doc-1"], Version(0), ct);
 
@@ -89,17 +92,22 @@ public sealed class SearchPathAndReplaceTests : IAsyncLifetime
 
         reads.Should().BePositive();
         (await store.CountAsync(ct)).Should().Be(chunksPerVersion);
+        if (store is IQuantizedVectorStore quantizedStore)
+            (await quantizedStore.GetQuantizedStatsAsync(ct)).QuantizedChunkCount.Should().Be(chunksPerVersion);
 
         static List<DocumentChunk> Version(int v) =>
             [.. Enumerable.Range(0, chunksPerVersion).Select(i => Chunk($"v{v}-{i}", "doc-1", $"version {v}"))];
     }
 
-    [Fact]
-    public async Task A_replacement_that_fails_changes_nothing_and_one_that_reuses_ids_updates_them()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_replacement_that_fails_changes_nothing_and_one_that_reuses_ids_updates_them(bool quantized)
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var provider = Start(_container.GetConnectionString());
-        var store = provider.GetRequiredService<IVectorStore>();
+        await using var provider = Start(_container.GetConnectionString(), quantized: quantized);
+        await using var scope = provider.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IVectorStore>();
         await store.StoreBatchAsync([Chunk("a", "doc-1", "old"), Chunk("b", "doc-2", "other")], ct);
 
         var wrongSize = Chunk("c", "doc-1", "new");
@@ -172,20 +180,25 @@ public sealed class SearchPathAndReplaceTests : IAsyncLifetime
         Metadata = [],
     };
 
-    private static ServiceProvider Start(string connectionString, int dimensions = Dimensions, Action<PostgreSQLOptions>? configure = null)
+    private static ServiceProvider Start(string connectionString, int dimensions = Dimensions, Action<PostgreSQLOptions>? configure = null, bool quantized = false)
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddPostgreSQLVectorStore(options =>
-        {
-            options.ConnectionString = connectionString;
-            options.EmbeddingDimensions = dimensions;
-            configure?.Invoke(options);
-        });
+        if (quantized)
+            services.AddPostgreSQLQuantizedVectorStore(Configure);
+        else
+            services.AddPostgreSQLVectorStore(Configure);
         var provider = services.BuildServiceProvider();
         foreach (var initializer in provider.GetServices<IStorageInitializer>())
             initializer.InitializeSync(provider);
         return provider;
+
+        void Configure(PostgreSQLOptions options)
+        {
+            options.ConnectionString = connectionString;
+            options.EmbeddingDimensions = dimensions;
+            configure?.Invoke(options);
+        }
     }
 
     private async Task ExecuteAsync(string sql, CancellationToken ct)

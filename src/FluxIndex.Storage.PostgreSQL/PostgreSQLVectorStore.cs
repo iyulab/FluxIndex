@@ -775,10 +775,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
         await using var ownedContext = context;
         await using var transaction = spaceTransaction ?? await context.Database.BeginTransactionAsync(cancellationToken);
 
-        // Taken in key order, so two calls replacing the same documents in another order cannot deadlock.
-        await context.Database.ExecuteSqlAsync(
-            $"SELECT pg_advisory_xact_lock(k) FROM (SELECT DISTINCT hashtextextended(d, {DocumentLockSeed}) AS k FROM unnest({replaced}) AS d ORDER BY k) AS keys",
-            cancellationToken);
+        await LockDocumentsAsync(context, replaced, cancellationToken);
 
         await context.Vectors.Where(v => replaced.Contains(v.DocumentId)).ExecuteDeleteAsync(cancellationToken);
 
@@ -798,6 +795,15 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
         await transaction.CommitAsync(cancellationToken);
         return ids;
     }
+
+    /// <summary>
+    /// Makes overlapping replacements of the same document wait for each other until <paramref name="context"/>'s transaction
+    /// ends. Taken in key order, so two calls replacing the same documents in another order cannot deadlock.
+    /// </summary>
+    internal static Task<int> LockDocumentsAsync(DbContext context, List<string> documentIds, CancellationToken cancellationToken)
+        => context.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(k) FROM (SELECT DISTINCT hashtextextended(d, {DocumentLockSeed}) AS k FROM unnest({documentIds}) AS d ORDER BY k) AS keys",
+            cancellationToken);
 
     // Seed of the per-document advisory lock keys, so they do not collide with another application's hashtextextended keys.
     private const long DocumentLockSeed = 0x466C7578496478; // "FluxIdx"

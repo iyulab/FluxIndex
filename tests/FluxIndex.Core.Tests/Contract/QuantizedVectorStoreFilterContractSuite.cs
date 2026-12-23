@@ -105,6 +105,52 @@ public abstract class QuantizedVectorStoreFilterContractSuite
         Assert.DoesNotContain(results, r => r.Chunk.DocumentId == "wanted");
     }
 
+    /// <summary>
+    /// The full-precision search reports how similar each chunk is, like every other store: hybrid search ranks its vector
+    /// leg by that value and reads a missing one as 0.
+    /// </summary>
+    [Fact]
+    public async Task Search_ReportsEachChunksSimilarity()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = await SeededStoreAsync(ct);
+
+        var results = (await store.SearchAsync(Near(0f), topK: 13, minScore: -1f, cancellationToken: ct)).ToList();
+
+        Assert.Equal(13, results.Count);
+        Assert.All(results, r => Assert.NotNull(r.Score));
+        Assert.Equal(results.Select(r => r.Score).OrderDescending(), results.Select(r => r.Score));
+        Assert.Equal(1f, results[0].Score!.Value, 3);
+        Assert.InRange(results.Single(r => r.DocumentId == "wanted").Score!.Value, 0.1f, 0.4f);
+    }
+
+    [Fact]
+    public async Task ReplaceDocuments_ReplacesTheVectorsAndTheirQuantizedCopies()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = await CreateStoreAsync();
+        await store.StoreBatchAsync([Stored("a", "doc-1", "old"), Stored("b", "doc-1", "old"), Stored("c", "doc-2", "other"), Stored("d", "doc-3", "kept")], ct);
+
+        // "a" is stored again, "b" goes, "c" moves over from a document that is not replaced, and "new" comes twice.
+        var ids = await store.ReplaceDocumentsAsync(["doc-1"],
+            [Stored("a", "doc-1", "again"), Stored("c", "doc-1", "moved"), Stored("new", "doc-1", "first"), Stored("new", "doc-1", "last")], ct);
+
+        Assert.Equal(["a", "c", "new", "new"], ids);
+        Assert.Equal(["again", "last", "moved"], (await store.GetByDocumentIdAsync("doc-1", ct)).Select(c => c.Content).Order());
+        Assert.Empty(await store.GetByDocumentIdAsync("doc-2", ct));
+        Assert.False(await store.HasQuantizedEmbeddingAsync("b", ct));
+        var found = await store.SearchQuantizedAsync(await QuantizeAsync(Near(0f), ct), topK: 10, minScore: 0f, cancellationToken: ct);
+        Assert.Equal(["a", "c", "d", "new"], found.Select(r => r.Chunk.Id).Order());
+
+        static DocumentChunk Stored(string id, string documentId, string content)
+        {
+            var chunk = Chunk(documentId, "tenant", Near(0f));
+            chunk.Id = id;
+            chunk.Content = content;
+            return chunk;
+        }
+    }
+
     private async Task<IQuantizedVectorStore> SeededStoreAsync(CancellationToken ct)
     {
         var store = await CreateStoreAsync();

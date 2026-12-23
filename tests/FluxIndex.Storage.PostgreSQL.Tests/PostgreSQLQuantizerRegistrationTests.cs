@@ -36,6 +36,19 @@ public class PostgreSQLQuantizerRegistrationTests
     }
 
     [Fact]
+    public void AddPostgreSQLQuantizedVectorStore_TheDefaultQuantizerTakesTheStoresDimensions()
+    {
+        var services = NewServices();
+        services.AddPostgreSQLQuantizedVectorStore(ConnectionString, embeddingDimensions: 1024);
+        using (var provider = services.BuildServiceProvider())
+            provider.GetRequiredService<IVectorQuantizer>().OriginalDimension.Should().Be(1024);
+
+        services.AddVectorQuantization(options => options.Dimension = 256);
+        using var overridden = services.BuildServiceProvider();
+        overridden.GetRequiredService<IVectorQuantizer>().OriginalDimension.Should().Be(256);
+    }
+
+    [Fact]
     public void AddPostgreSQLQuantizedVectorStore_KeepsAQuantizerRegisteredBeforeIt()
     {
         var services = NewServices();

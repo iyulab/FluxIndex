@@ -137,6 +137,74 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
         return ids;
     }
 
+    /// <inheritdoc cref="IVectorStore.ReplaceDocumentsAsync"/>
+    /// <remarks>
+    /// One transaction over the vectors and their quantized copies: a reader sees every old chunk or every new one, and an
+    /// interrupted call changes nothing. Overlapping calls for the same document wait for each other.
+    /// </remarks>
+    public async Task<IReadOnlyList<string>> ReplaceDocumentsAsync(
+        IReadOnlyCollection<string> documentIds,
+        IReadOnlyList<DocumentChunk> chunks,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        ArgumentNullException.ThrowIfNull(chunks);
+
+        var replaced = documentIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
+        var ids = chunks.Select(ResolveChunkId).ToList();
+
+        // Of two chunks with one id the last wins, as when they are stored one after the other.
+        var byId = new Dictionary<string, DocumentChunk>(StringComparer.Ordinal);
+        foreach (var chunk in chunks)
+            byId[ResolveChunkId(chunk)] = chunk;
+        var quantized = await QuantizeForStoreAsync(byId.Values, cancellationToken);
+
+        await EnsureInitializedAsync(cancellationToken);
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // SQLite takes the write lock when this transaction begins, which is what makes overlapping calls wait.
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        var previous = context.Vectors.Where(v => replaced.Contains(v.DocumentId));
+        await context.QuantizedVectors.Where(q => previous.Any(v => v.Id == q.ChunkId)).ExecuteDeleteAsync(cancellationToken);
+        await previous.ExecuteDeleteAsync(cancellationToken);
+
+        foreach (var (id, chunk) in byId)
+        {
+            await UpsertRowAsync(context, chunk, id, cancellationToken);
+            if (quantized.TryGetValue(id, out var vector))
+                context.QuantizedVectors.Add(CreateQuantizedEntity(id, vector));
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return ids;
+    }
+
+    /// <summary>
+    /// The quantized embeddings <paramref name="chunks"/> are stored with, by chunk id: none when quantizing on store is
+    /// off, and none when it fails - the chunks are stored without them, as on every other write.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, QuantizedVector>> QuantizeForStoreAsync(IReadOnlyCollection<DocumentChunk> chunks, CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<string, QuantizedVector>(StringComparer.Ordinal);
+        var embedded = chunks.Where(c => c.Embedding != null).ToList();
+        if (!_options.AutoQuantizeOnStore || embedded.Count == 0)
+            return result;
+
+        try
+        {
+            var quantized = await _quantizer.QuantizeBatchAsync(embedded.Select(c => c.Embedding!), cancellationToken);
+            foreach (var (chunk, vector) in embedded.Zip(quantized))
+                result[ResolveChunkId(chunk)] = vector;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            LogBatchQuantizeFailed(_logger, ex);
+        }
+
+        return result;
+    }
+
     public async Task<DocumentChunk?> GetAsync(string id, CancellationToken cancellationToken = default)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -218,7 +286,11 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
             .Where(x => x.Score >= minScore)
             .OrderByDescending(x => x.Score)
             .Take(topK)
-            .Select(x => x.Chunk)
+            .Select(x =>
+            {
+                x.Chunk.Score = x.Score;
+                return x.Chunk;
+            })
             .ToList();
 
         return results;
