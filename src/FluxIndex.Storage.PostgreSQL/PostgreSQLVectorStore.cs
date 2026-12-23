@@ -53,7 +53,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
     private const string ActivePointerKey = DefaultTable + ":active";
     private const string SpaceTablePrefix = DefaultTable + "_";
 
-    private const string IdentityTable = "fluxindex_vector_identity";
+    internal const string IdentityTable = "fluxindex_vector_identity";
 
     /// <summary>Creates the identity table; run under <see cref="PostgresSchemaLock"/>.</summary>
     internal const string CreateIdentityTableSql =
@@ -126,9 +126,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
             // catalogue (23505) rather than the no-op. Once the table exists nothing needs the lock, so only the creating
             // path takes it (the lock every FluxIndex DDL shares); it is checked again inside, where the statement is a no-op
             // for every caller but the first.
-            var exists = await context.Database
-                .SqlQuery<bool>($"SELECT to_regclass('fluxindex_vector_identity') IS NOT NULL AS \"Value\"")
-                .SingleAsync(cancellationToken);
+            var exists = await FindTableAsync(context, IdentityTable, cancellationToken) is not null;
             if (!exists && !_options.AutoMigrate)
             {
                 if (Interlocked.Exchange(ref _identityTableWarned, 1) == 0 && Logger is not null)
@@ -157,6 +155,26 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
         {
             await context.DisposeAsync();
             throw;
+        }
+    }
+
+    /// <summary>The name <paramref name="table"/> can be addressed by, or <c>null</c> when this store has no such table.</summary>
+    private Task<string?> FindTableAsync(FluxIndexDbContext context, string table, CancellationToken cancellationToken) =>
+        context.Database
+            .SqlQuery<string?>(RelationalSchemaProvisioner.ExistingRelationSql(table, ownSchemaOnly: _options.AutoMigrate))
+            .SingleAsync(cancellationToken);
+
+    /// <summary>
+    /// A space is recorded before its table is created, so the table may not exist - and the same model gives another store's
+    /// space the same name, which <c>DROP TABLE IF EXISTS</c> would find further down the <c>search_path</c>.
+    /// </summary>
+    private async Task DropSpaceTableAsync(FluxIndexDbContext context, string table, CancellationToken cancellationToken)
+    {
+        // Table names come from the identity table, which only this class writes; to_regclass answers with a quoted name.
+        if (await FindTableAsync(context, table, cancellationToken) is { } name)
+        {
+            var drop = "DROP TABLE IF EXISTS " + name;
+            await context.Database.ExecuteSqlRawAsync(drop, cancellationToken);
         }
     }
 
@@ -224,10 +242,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
             {
                 if (!_options.AutoMigrate)
                 {
-                    var exists = await context.Database
-                        .SqlQuery<bool>($"SELECT to_regclass({table}) IS NOT NULL AS \"Value\"")
-                        .SingleAsync(cancellationToken);
-                    if (!exists)
+                    if (await FindTableAsync(context, table, cancellationToken) is null)
                         throw new InvalidOperationException(
                             $"Embedding space table '{table}' does not exist and AutoMigrate is off, so it cannot be created. " +
                             "Turn AutoMigrate on for the switch, or create the table like 'vectors' with the new dimension.");
@@ -354,9 +369,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
         var target = InactiveTableFor(state, space);
 
         await using var context = await OpenTableAsync(state, state.ActiveTable, cancellationToken);
-        var targetExists = await context.Database
-            .SqlQuery<bool>($"SELECT to_regclass({target}) IS NOT NULL AS \"Value\"")
-            .SingleAsync(cancellationToken);
+        var targetExists = await FindTableAsync(context, target, cancellationToken) is not null;
         // Table names come from this class; the limit is a parameter.
         var sql = "SELECT COALESCE(a.\"Metadata\"->>'" + ChunkStorageId.OriginalIdKey + "', a.\"Id\"::text) AS \"Value\" FROM " +
                   (targetExists ? MissingFrom(state.ActiveTable, target) : $"\"{state.ActiveTable}\" AS a") +
@@ -453,8 +466,10 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
             return false;
 
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        await context.Database.ExecuteSqlRawAsync(
-            table == DefaultTable ? $"TRUNCATE TABLE \"{table}\"" : $"DROP TABLE IF EXISTS \"{table}\"", cancellationToken);
+        if (table == DefaultTable)
+            await context.Database.ExecuteSqlRawAsync("TRUNCATE TABLE vectors", cancellationToken);
+        else
+            await DropSpaceTableAsync(context, table, cancellationToken);
         _provisionedTables.TryRemove(table, out _);
         await context.Database.ExecuteSqlAsync($"DELETE FROM fluxindex_vector_identity WHERE store_key = {table}", cancellationToken);
         return true;
@@ -872,9 +887,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         foreach (var table in state.Tables.Keys.Where(t => t != DefaultTable))
         {
-            // Table names come from the identity table, which only this class writes.
-            var drop = "DROP TABLE IF EXISTS \"" + table + "\"";
-            await context.Database.ExecuteSqlRawAsync(drop, cancellationToken);
+            await DropSpaceTableAsync(context, table, cancellationToken);
             _provisionedTables.TryRemove(table, out _);
         }
 

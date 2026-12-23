@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 
 namespace FluxIndex.Storage.PostgreSQL;
 
@@ -46,11 +47,15 @@ internal enum SchemaInitializationPlan
 /// a wrong schema and this provisioner does not rewrite tables.
 /// </para>
 /// <para>
+/// A relation the model gives no schema is looked for in <c>current_schema()</c>, the schema the DDL creates it in. One of the
+/// same name further down the <c>search_path</c> belongs to another store: taking it for this one's wrote into that store.
+/// </para>
+/// <para>
 /// Table and extension creation run under <see cref="PostgresSchemaLock"/>, so components started at the same moment
 /// against the same database take turns instead of failing on each other's catalogue rows.
 /// </para>
 /// </remarks>
-internal static class RelationalSchemaProvisioner
+internal static partial class RelationalSchemaProvisioner
 {
     /// <summary>
     /// Ensure the database exists and that every relation <paramref name="context"/> owns is present,
@@ -98,7 +103,7 @@ internal static class RelationalSchemaProvisioner
     private static void ProvisionTablesLocked(DbContext context)
     {
         var owned = GetOwnedRelations(context);
-        var existing = GetExistingRelations(context, owned);
+        var existing = GetExistingRelations(context, owned, ownSchemaOnly: true);
 
         switch (Plan(owned, existing))
         {
@@ -108,6 +113,7 @@ internal static class RelationalSchemaProvisioner
                 return;
 
             case SchemaInitializationPlan.CreateAll:
+                WarnAboutRelationsFurtherDownThePath(context, owned);
                 CreateTables(context);
                 return;
 
@@ -341,9 +347,8 @@ internal static class RelationalSchemaProvisioner
     /// <summary>
     /// The relation names owned by the context, as quoted SQL names, taken from the EF model so the DDL stays
     /// single-sourced (hand-written CREATE TABLE would restate column types and index definitions and
-    /// drift from the model). A table the model gives no schema stays unqualified, because creating and querying it go
-    /// through the connection's <c>search_path</c>: looking it up in <c>public</c> missed a store created in another schema,
-    /// and the next start failed creating it again with <c>42P07</c>.
+    /// drift from the model). A table the model gives no schema stays unqualified: the connection's <c>search_path</c> says
+    /// where it is created and queried, not a fixed <c>public</c>.
     /// </summary>
     private static string[] GetOwnedRelations(DbContext context)
     {
@@ -384,11 +389,39 @@ internal static class RelationalSchemaProvisioner
         return schema ?? throw new InvalidOperationException($"Table {table.Name} is not on this connection's search_path.");
     }
 
+    /// <summary>
+    /// The name <paramref name="table"/> can be addressed by, or <c>null</c> when there is no such table: in
+    /// <c>current_schema()</c> while the component creates its own tables, anywhere on the <c>search_path</c> when somebody
+    /// else does.
+    /// </summary>
+    internal static FormattableString ExistingRelationSql(string table, bool ownSchemaOnly) =>
+        $"SELECT to_regclass(CASE WHEN {ownSchemaOnly} THEN quote_ident(current_schema()) || '.' ELSE '' END || quote_ident({table}))::text AS \"Value\"";
+
+    /// <summary>
+    /// A store that starts empty beside one of the same shape is what a schema per application asks for, and also what an
+    /// existing store looks like after another schema was put first on the path. Only the operator can tell the two apart.
+    /// </summary>
+    private static void WarnAboutRelationsFurtherDownThePath(DbContext context, IReadOnlyCollection<string> ownedRelations)
+    {
+        var elsewhere = GetExistingRelations(context, ownedRelations, ownSchemaOnly: false);
+        if (elsewhere.Count > 0)
+            LogRelationsFurtherDownThePath(
+                context.GetService<ILoggerFactory>().CreateLogger(typeof(RelationalSchemaProvisioner)), string.Join(", ", elsewhere));
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Creating {Relations} in the first schema of the search_path; tables of the same name in a later schema are left alone and not read. If they are this store's, put their schema first on the search_path.")]
+    private static partial void LogRelationsFurtherDownThePath(ILogger logger, string relations);
+
     private static HashSet<string> GetExistingRelations(
         DbContext context,
-        IReadOnlyCollection<string> ownedRelations)
+        IReadOnlyCollection<string> ownedRelations,
+        bool ownSchemaOnly)
     {
         var existing = new HashSet<string>(StringComparer.Ordinal);
+        var unqualified = context.Model.GetEntityTypes()
+            .Where(entityType => string.IsNullOrEmpty(entityType.GetSchema()) && !string.IsNullOrEmpty(entityType.GetTableName()))
+            .Select(entityType => SqlName(null, entityType.GetTableName()!))
+            .ToHashSet(StringComparer.Ordinal);
 
         WithOpenConnection(context, connection =>
         {
@@ -396,7 +429,9 @@ internal static class RelationalSchemaProvisioner
             {
                 using var command = connection.CreateCommand();
                 // ::text is required — Npgsql has no reader mapping for the raw regclass OID type.
-                command.CommandText = "SELECT to_regclass(@relation)::text";
+                command.CommandText = ownSchemaOnly && unqualified.Contains(relation)
+                    ? "SELECT to_regclass(quote_ident(current_schema()) || '.' || @relation)::text"
+                    : "SELECT to_regclass(@relation)::text";
                 command.Transaction = context.Database.CurrentTransaction?.GetDbTransaction();
                 AddParameter(command, "relation", relation);
 

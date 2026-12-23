@@ -124,8 +124,9 @@ a default); a required column with no default is refused with the same actionabl
 database has that the model does not, and type differences, are left alone.
 
 On PostgreSQL the tables go where the connection's `search_path` says. To keep a store in its own schema, create the
-schema and connect with `Search Path=<schema>,<schema of the vector extension>`. A table found anywhere on the path is
-used, so leave out a schema that already holds another store's tables.
+schema and connect with `Search Path=<schema>,<schema of the vector extension>`. A component that creates its
+own tables (the default) uses the first schema on the path only, so the later ones may hold another store's tables; it
+logs a warning when they do. With auto-migration off, the tables are used wherever the path finds them.
 
 Opt out per component when you manage the schema externally:
 

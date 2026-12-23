@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Domain.Entities;
+using FluxIndex.Core.Domain.ValueObjects;
 using FluxIndex.SDK;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -41,6 +42,69 @@ public sealed class SearchPathAndReplaceTests : IAsyncLifetime
             await store.StoreAsync(Chunk("c2", new string('d', 80), "long id"), ct);
             (await store.CountAsync(ct)).Should().Be(2, "the other schema's rows are not in this store");
         }
+    }
+
+    /// <summary>One schema per application, "public" still on the path: the store in "public" belongs to somebody else.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_store_that_creates_its_tables_leaves_one_further_down_the_search_path_alone(bool quantized)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using (var theirs = Start(_container.GetConnectionString(), quantized: quantized))
+        await using (var scope = theirs.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<IVectorStore>().StoreAsync(Chunk("theirs", "doc-1", "theirs"), ct);
+        await ExecuteAsync("CREATE SCHEMA mine", ct);
+        var path = new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { SearchPath = "mine,public" }.ConnectionString;
+
+        for (var start = 0; start < 2; start++)
+        {
+            await using var provider = Start(path, quantized: quantized);
+            await using var scope = provider.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IVectorStore>();
+            (await store.CountAsync(ct)).Should().Be(start);
+            await store.StoreAsync(Chunk("mine", "doc-1", "mine"), ct);
+            (await store.GetByDocumentIdAsync("doc-1", ct)).Select(c => c.Content).Should().Equal("mine");
+        }
+
+        (await ScalarAsync("SELECT count(*) FROM public.vectors", ct)).Should().Be(1L);
+
+        // A schema somebody else manages is used wherever the path finds it.
+        await ExecuteAsync("CREATE SCHEMA empty", ct);
+        var elsewhere = new NpgsqlConnectionStringBuilder(path) { SearchPath = "empty,public" }.ConnectionString;
+        await using var external = Start(elsewhere, configure: o => o.AutoMigrate = false, quantized: quantized);
+        await using var externalScope = external.CreateAsyncScope();
+        (await externalScope.ServiceProvider.GetRequiredService<IVectorStore>().GetAsync("theirs", ct))!.Content.Should().Be("theirs");
+    }
+
+    /// <summary>Two stores that switch to one model give its table one name, so each has to look for, and drop, its own.</summary>
+    [Fact]
+    public async Task An_embedding_space_of_a_store_further_down_the_search_path_is_neither_read_nor_dropped()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var first = new EmbeddingIdentity { Provider = "p", Model = "a", Dimension = Dimensions };
+        var second = new EmbeddingIdentity { Provider = "p", Model = "b", Dimension = Dimensions };
+        await ExecuteAsync("CREATE SCHEMA mine", ct);
+        var path = new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { SearchPath = "mine,public" }.ConnectionString;
+        await using var theirProvider = Start(_container.GetConnectionString());
+        await using var myProvider = Start(path);
+        var theirs = theirProvider.GetRequiredService<IVectorStore>();
+        var mine = myProvider.GetRequiredService<IVectorStore>();
+        foreach (var store in new[] { theirs, mine })
+        {
+            store.BindIdentity(first);
+            await store.StoreAsync(Chunk("c1", "doc-1", "text"), ct);
+        }
+
+        await theirs.StoreInSpaceAsync(second, [Chunk("c1", "doc-1", "text")], ct);
+        (await mine.GetChunkIdsMissingFromSpaceAsync(second, 10, ct)).Should().Equal("c1");
+
+        await mine.StoreInSpaceAsync(second, [], ct);
+        var table = (string)(await ScalarAsync("SELECT tablename::text FROM pg_tables WHERE schemaname = 'mine' AND tablename LIKE 'vectors\\_%'", ct))!;
+        await ExecuteAsync($"DROP TABLE mine.\"{table}\"", ct); // recorded, its creation interrupted
+        (await mine.DropEmbeddingSpaceAsync(second, ct)).Should().BeTrue();
+
+        (await ScalarAsync($"SELECT count(*) FROM public.\"{table}\"", ct)).Should().Be(1L);
     }
 
     [Fact]
@@ -199,6 +263,14 @@ public sealed class SearchPathAndReplaceTests : IAsyncLifetime
             options.EmbeddingDimensions = dimensions;
             configure?.Invoke(options);
         }
+    }
+
+    private async Task<object?> ScalarAsync(string sql, CancellationToken ct)
+    {
+        await using var connection = new NpgsqlConnection(_container.GetConnectionString());
+        await connection.OpenAsync(ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return await command.ExecuteScalarAsync(ct);
     }
 
     private async Task ExecuteAsync(string sql, CancellationToken ct)

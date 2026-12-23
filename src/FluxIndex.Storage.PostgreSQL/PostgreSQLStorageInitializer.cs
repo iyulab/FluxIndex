@@ -81,7 +81,8 @@ internal sealed class PostgreSQLStorageInitializer : IStorageInitializer
 
     private static void EnsureIdentityTable(FluxIndexDbContext context)
     {
-        if (context.Database.SqlQuery<bool>($"SELECT to_regclass('fluxindex_vector_identity') IS NOT NULL AS \"Value\"").Single())
+        if (context.Database.SqlQuery<string?>(
+                RelationalSchemaProvisioner.ExistingRelationSql(PostgreSQLVectorStore.IdentityTable, ownSchemaOnly: true)).Single() is not null)
             return;
 
         PostgresSchemaLock.Run(
