@@ -17,8 +17,8 @@ FluxIndex strictly follows Clean Architecture principles with **unidirectional d
 │  FluxIndexContext, Builder Pattern                  │
 ├─────────────────────────────────────────────────────┤
 │              Provider Packages (Optional)            │
-│  FluxIndex.AI.*    FluxIndex.Storage.*              │
-│  FluxIndex.Cache.* FluxIndex.Extensions.*           │
+│  FluxIndex.Providers.*   FluxIndex.Storage.*        │
+│  FluxIndex.Cache.*       FluxIndex.Integrations.*   │
 ├─────────────────────────────────────────────────────┤
 │              Core Infrastructure                     │
 │              (FluxIndex.Core)                       │
@@ -59,7 +59,7 @@ FluxIndex supports **privacy-focused, local-first architecture**:
 - SQLite for zero-infrastructure deployment (Vector + Graph + RDB + Cache)
 - In-process search with no network latency
 - MCP server for AI assistant integration
-- Supports 100K-1M vectors in edge environments
+- A few thousand chunks in the plain SQLite store, larger indexes in the sqlite-vec store ([measured](../README.md))
 
 ### 1.5 Three Storage Modes
 
@@ -248,17 +248,13 @@ services.AddFluxIndexFluxImprover();  // FluxImprover services + the FluxIndex w
 
 #### G1: Production-Ready RAG Infrastructure
 - High reliability with comprehensive error handling
-- Extensive test coverage (246+ tests)
+- Tests against the real stores, not only against mocks
 - Clean architecture for maintainability
 - Proper logging and diagnostics
 
 #### G2: High Performance
-| Metric | Target | Current |
-|--------|--------|---------|
-| Batch Indexing | <50ms/1K chunks | 24ms/1K chunks ✅ |
-| Vector Search | <5ms/query | 0.6ms/query ✅ |
-| Embedding Cache | 100% improvement | 100% ✅ |
-| Semantic Cache | <5ms hit | <5ms ✅ |
+Search latency per store and retrieval quality are measured on public data: the [README](../README.md) and
+[QUALITY-BENCHMARKS.md](QUALITY-BENCHMARKS.md) give the figures with their conditions.
 
 #### G3: AI Provider Flexibility
 - Zero lock-in to any AI provider
@@ -274,20 +270,11 @@ services.AddFluxIndexFluxImprover();  // FluxImprover services + the FluxIndex w
 
 ### 4.2 Design Principles
 
-1. **Evidence > Assumptions**: All performance claims are benchmarked
+1. **Evidence > Assumptions**: A performance claim names what was measured, on what and when; one that cannot is removed
 2. **Code > Documentation**: Working implementations over specifications
 3. **Efficiency > Verbosity**: Minimal API surface, maximum capability
 4. **Local > Cloud**: Support edge deployment without cloud dependencies
 5. **Composition > Inheritance**: Modular providers over monolithic solutions
-
-### 4.3 Quality Standards
-
-| Dimension | Standard |
-|-----------|----------|
-| **Functional** | 100% test pass rate, comprehensive edge case coverage |
-| **Structural** | Clean Architecture compliance, SOLID principles |
-| **Performance** | Sub-millisecond search, efficient memory usage |
-| **Security** | Secure local storage, API key protection |
 
 ---
 
@@ -323,33 +310,14 @@ public class CustomSemanticCache : ISemanticCacheService { }
 
 | Decision | Trade-off | Rationale |
 |----------|-----------|-----------|
-| SQLite first | Limited to ~1M vectors | Edge AI focus, zero infrastructure |
+| SQLite first | Every search compares every vector: 45 ms (sqlite-vec) or 6.6 s (plain store) at 43,293 vectors | Edge AI focus, zero infrastructure |
 | No HNSW in SQLite | Brute force search | sqlite-vec limitation, acceptable for edge |
 | Local reranker fallback | Slightly lower quality | Resilience over perfection |
 | AI provider agnostic | More integration code | Maximum flexibility |
 
 ---
 
-## 6. Evolution Roadmap
-
-### Current State (v0.x)
-- ✅ Hybrid search (Vector + BM25 + RRF)
-- ✅ Multiple storage backends (SQLite, PostgreSQL, Qdrant, Neo4j)
-- ✅ AI provider flexibility (abstract base classes)
-- ✅ Graph traversal (BFS, DFS, Dijkstra, PageRank)
-- ✅ Vector quantization (Int8, Int4, Binary, Product)
-- ✅ MCP server
-- ✅ GraphRAG (Entity Graph + Community Detection)
-- ✅ Three storage modes (Local, Full, Custom)
-
-### In Progress
-- [ ] Storage Provider abstraction refinement
-- [ ] Enhanced metadata filtering API
-- [ ] Query decomposition for complex queries
-
----
-
-## 7. Summary
+## 6. Summary
 
 ### FluxIndex Identity Statement
 
@@ -369,9 +337,3 @@ public class CustomSemanticCache : ISemanticCacheService { }
 - **FileFlux/WebFlux own**: Parsing, chunking, structure extraction
 - **FluxImprover owns**: LLM enrichment, Q&A generation, RAG evaluation, chunk filtering
 - **Applications own**: Caching policies, parallelization, workflows
-
----
-
-*Document Version: 1.0*
-*Created: 2025-11-30*
-*Based on: Codebase analysis, existing documentation, research documents*

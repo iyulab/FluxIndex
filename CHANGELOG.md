@@ -22,6 +22,8 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ### Fixed
 - **A PostgreSQL role without the TRUNCATE privilege can clear its store.** `ClearAsync` of the vector stores and the semantic cache uses `DELETE` when `TRUNCATE` is not allowed, and with `AutoMigrate` off it empties the tables of other embedding spaces instead of dropping them.
 - **An embedding switch that cannot create its table leaves no record of it.** With `AutoMigrate` off, `SwitchEmbeddingAsync` recorded the new space before it found the table missing.
+- **The reference gives measured recall for vector quantization.** The table said about 73 % for int8, a figure from a test that compared a cosine ranking with an L2 one; on 43,293 real embeddings int8 keeps 99 % of the exact top 10. It also shows that product quantization with the default 8 subvectors is too coarse for 1024 dimensions.
+- **Removed from the documentation**: an HTTP API this library does not have, and timings without version, date or method.
 - **The guide describes the current behaviour**: Korean text is matched by character pairs, `AddSQLiteStorage()` suits a few thousand chunks, and the hybrid example is not RRF.
 
 ## [0.115.0] - 2026-12-23

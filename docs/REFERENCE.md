@@ -376,12 +376,20 @@ Memory optimization through vector compression.
 
 ### Quantization Types
 
-| Type | Compression | Recall | Speed | Use Case |
-|------|-------------|--------|-------|----------|
-| **Scalar Int8** | 4x | ~73% | 2x | General search |
-| **Scalar Int4** | 8x | ~65% | 3x | Balance |
-| **Binary** | 32x | ~54% | 25x | Candidate filtering |
-| **Product (PQ)** | 16-64x | ~70-80% | 5-10x | Memory constrained |
+| Type | Smaller by | Recall@10 | Exact top 10 within the quantized top 30 | Use case |
+|------|------------|-----------|------------------------------------------|----------|
+| **Scalar Int8** | 4x | 0.990 | 1.000 | General search |
+| **Scalar Int4** | 8x | 0.831 | 0.993 | Balance, with two-stage search |
+| **Binary** | 32x | 0.681 | 0.938 | Candidates for two-stage search |
+| **Product (PQ)**, 128 subvectors | 32x | 0.724 | 0.958 | Memory constrained, with two-stage search |
+| **Product (PQ)**, 64 subvectors | 64x | 0.595 | 0.840 | |
+| **Product (PQ)**, 8 subvectors (the default) | 512x | 0.238 | 0.440 | Too coarse at this dimension: set `numSubvectors` |
+
+Measured 2026-12-23 with 0.115.0: the 43,293 passages of the MIRACL Korean hard-negatives corpus embedded with BAAI/bge-m3
+(1024 dimensions, unit length), 200 of them as queries, against the exact cosine top 10. Product quantizers were trained on 5,000
+of the vectors. The third column is the recall a two-stage search keeps with `QuantizedCandidateMultiplier = 3`. Speed was not
+measured. The quantized distance approximates L2, which orders like cosine only for unit-length vectors: normalize the
+embeddings of a model that does not.
 
 ### Setup
 
@@ -397,7 +405,7 @@ services.AddBinaryQuantization(dimension: 1536);
 // Product quantization
 services.AddProductQuantization(
     dimension: 1536,
-    numSubvectors: 8,
+    numSubvectors: 128,   // must divide the dimension; one byte per subvector
     codebookSize: 256);
 
 services.AddQuantizedVectorStoreDecorator(autoQuantize: true);
@@ -879,23 +887,10 @@ public async Task KeywordSearchAsync_ValidQuery_ReturnsResults()
 
 ## Performance Benchmarks
 
-Based on .NET 10.0, Intel i7-1360P:
-
-| Operation | Size | Time |
-|-----------|------|------|
-| Batch Indexing | 1K chunks | 24ms |
-| Batch Indexing | 10K chunks | 188ms |
-| Vector Search | 1K chunks | 0.6-0.7ms |
-| Hybrid Search | 100 chunks | 383ms avg |
-| Embedding Cache Hit | Repeated | 0ms |
-| Semantic Cache Hit | Similar | <5ms |
-
-### Optimization Summary
-
-- Embedding cache: 100% improvement for exact matches
-- Semantic cache: ~95% improvement for similar queries
-- Optimal parallelism: 8 threads for batch indexing
-- Quantization: 4-32x memory reduction
+Search latency over 43,293 passage vectors (1024 dimensions, top 10, one query at a time on a desktop CPU): the plain SQLite
+store p50 6.6 s, the sqlite-vec store p50 45 ms and p95 73 ms. The conditions are in the README under «Storage capability
+matrix». Embedding the query comes on top and is usually the larger part; a cached query embedding or search result skips it.
+Retrieval quality is in [QUALITY-BENCHMARKS.md](QUALITY-BENCHMARKS.md).
 
 ---
 

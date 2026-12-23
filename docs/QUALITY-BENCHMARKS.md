@@ -35,5 +35,11 @@ default through 0.102 (RRF; vector weight 0.8 for CJK or long queries, 0.6 middl
 | BEIR SciFact (test) | 300 | 0.6435 | 0.6629 | 0.6749 | **0.7062** |
 | BEIR NFCorpus (test) | 323 | 0.3150 | 0.3055 | **0.3472** | 0.3444 |
 
+**Where the keyword leg stands (MIRACL-ko, nDCG@10).** On the same 43,293 passages and 213 queries, a separate Okapi BM25
+implementation (k1 1.2, b 0.75) with the same character-pair tokens scores 0.4049, so 0.4079 is what BM25 gives with this
+tokenization. With Korean morphemes (Kiwi) it scores 0.4610, with whole words 0.2907. Published BM25 figures are for the full
+corpus of 1.49M passages and are not directly comparable: 0.419 in the MIRACL paper, 0.453 in
+[Pyserini's reproductions](https://castorini.github.io/pyserini/2cr/miracl.html). Recall@100 has not been measured yet.
+
 The weights were chosen on MIRACL-ko, SciFact and NFCorpus; AutoRAG-ko was measured afterwards. Fitting the weight to an index's
 own labelled queries did not beat these fixed values on any set.
