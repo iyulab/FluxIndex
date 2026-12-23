@@ -5,6 +5,11 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Breaking by observation: the OpenAI-compatible embedding service sends a batch as one request.** `GenerateEmbeddingsBatchAsync` sent one request per text, one after the other, so indexing spent most of its time on round trips. It now sends up to 32 texts as an array and places the vectors by the `index` of each. A text the server refuses fails the request it is in, with the status code. **Migration**: set `MaxBatchSize` (`maxBatchSize` of `AddOpenAICompatibleEmbedding`) to 1 for a server that takes no array, or higher for one that takes more.
+
 ## [0.116.0] - 2026-12-23
 
 ### Added

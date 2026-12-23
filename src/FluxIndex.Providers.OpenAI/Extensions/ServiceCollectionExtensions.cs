@@ -18,16 +18,19 @@ public static class ServiceCollectionExtensions
     /// <param name="apiKey">API key for authentication. Null for unauthenticated endpoints.</param>
     /// <param name="model">Embedding model name.</param>
     /// <param name="dimension">Expected embedding vector dimension.</param>
+    /// <param name="maxBatchSize">The most texts in one request (<see cref="OpenAICompatibleEmbeddingService.MaxBatchSize"/>).</param>
     /// <returns>The service collection for chaining.</returns>
     public static IServiceCollection AddOpenAICompatibleEmbedding(
         this IServiceCollection services,
-        string endpoint, string? apiKey, string model, int dimension)
+        string endpoint, string? apiKey, string model, int dimension,
+        int maxBatchSize = OpenAICompatibleEmbeddingService.DefaultMaxBatchSize)
     {
         services.AddSingleton<IEmbeddingService>(sp =>
             new OpenAICompatibleEmbeddingService(
                 endpoint, apiKey, model, dimension,
                 sp.GetRequiredService<ILoggerFactory>()
-                    .CreateLogger<OpenAICompatibleEmbeddingService>()));
+                    .CreateLogger<OpenAICompatibleEmbeddingService>())
+            { MaxBatchSize = maxBatchSize });
         return services;
     }
 
@@ -42,7 +45,7 @@ public static class ServiceCollectionExtensions
     /// <returns>The service collection for chaining.</returns>
     /// <exception cref="ArgumentException">
     /// Thrown at service resolution time if <paramref name="model"/> is not in the well-known list.
-    /// Use <see cref="AddOpenAICompatibleEmbedding(IServiceCollection,string,string,string,int)"/> to specify dimension explicitly.
+    /// Use <see cref="AddOpenAICompatibleEmbedding(IServiceCollection,string,string,string,int,int)"/> to specify dimension explicitly.
     /// </exception>
     public static IServiceCollection AddOpenAICompatibleEmbedding(
         this IServiceCollection services,

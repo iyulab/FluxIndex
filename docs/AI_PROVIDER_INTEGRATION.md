@@ -216,6 +216,8 @@ var ctx = FluxIndexContext.CreateBuilder()
     .Build();
 ```
 
+**묶음 요청:** 여러 글은 한 요청에 최대 32개씩 배열로 보냅니다. 서버가 더 받으면(OpenAI 는 2,048개) `MaxBatchSize`(`AddOpenAICompatibleEmbedding` 의 `maxBatchSize`)를 올리고, 배열을 받지 않는 서버면 1로 둡니다.
+
 **지원 엔드포인트:** OpenAI, Azure OpenAI, GPUStack, Ollama, Fireworks, Groq 등 OpenAI-compatible API.
 
 **Azure OpenAI 엔드포인트 형식:**
