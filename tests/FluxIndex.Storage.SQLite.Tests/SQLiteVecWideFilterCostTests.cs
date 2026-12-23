@@ -123,9 +123,20 @@ public class SQLiteVecWideFilterCostTests : IAsyncLifetime
         {
             await store.SearchAsync(query, 10, -1f, filters, ct);      // warm the page cache
             var before = _logs.Debugs.Count(m => m.Contains("exact scan", StringComparison.Ordinal));
-            var started = Stopwatch.GetTimestamp();
-            var results = await store.SearchAsync(query, 10, -1f, filters, ct);
-            var elapsed = Stopwatch.GetElapsedTime(started);
+
+            // The fastest of several runs: other work on the machine only ever adds time, so the minimum is what the
+            // search itself costs, where one sample of a few milliseconds compared the load instead.
+            var elapsed = TimeSpan.MaxValue;
+            IEnumerable<DocumentChunk> results = [];
+            for (var run = 0; run < 9; run++)
+            {
+                var started = Stopwatch.GetTimestamp();
+                results = await store.SearchAsync(query, 10, -1f, filters, ct);
+                var took = Stopwatch.GetElapsedTime(started);
+                if (took < elapsed)
+                    elapsed = took;
+            }
+
             var after = _logs.Debugs.Count(m => m.Contains("exact scan", StringComparison.Ordinal));
             return (elapsed, results.Count(), after > before);
         }
@@ -134,7 +145,6 @@ public class SQLiteVecWideFilterCostTests : IAsyncLifetime
         var everyDoc = await MeasureAsync(everyDocument);
         var narrow = await MeasureAsync(narrowScope);
         var narrowById = await MeasureAsync(DocumentScope(Enumerable.Range(0, 100).Select(i => $"doc{i}")));
-        // The test output carries the four timings; the assertions below are structural, not timing ratios.
         TestContext.Current.TestOutputHelper?.WriteLine($"[cost] unscoped {unscoped.Elapsed.TotalMilliseconds:F1} ms, every doc {everyDoc.Elapsed.TotalMilliseconds:F1} ms, narrow metadata {narrow.Elapsed.TotalMilliseconds:F1} ms, narrow document_id {narrowById.Elapsed.TotalMilliseconds:F1} ms");
 
         unscoped.Count.Should().Be(10);
