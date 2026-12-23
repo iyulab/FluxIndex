@@ -220,6 +220,10 @@ public abstract partial class VectorStoreBase : IVectorStore
     public virtual Task<bool> DropEmbeddingSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default) =>
         throw SpacesNotSupported();
 
+    /// <inheritdoc />
+    public virtual Task<int> ResetActiveSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"{GetType().Name} cannot reset its embedding space in place; clear it (ClearAsync) and index with the next model.");
+
     private NotSupportedException SpacesNotSupported() =>
         new($"{GetType().Name} does not keep embedding spaces, so it cannot switch embedding models.");
 

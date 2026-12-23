@@ -285,6 +285,105 @@ public sealed class EmbeddingSwitchIntegrationTests : IAsyncLifetime
         (await Store(b).CountAsync(Ct)).Should().Be(3, "the active space keeps answering");
     }
 
+    /// <summary>A store of a role that may read and write the rows of the tables that exist, and nothing else.</summary>
+    private async Task<PostgreSQLVectorStore> RowsOnlyStoreAsync(FakeEmbedder embedder)
+    {
+        await ExecuteAsync(_db,
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rows_only') THEN CREATE ROLE rows_only LOGIN PASSWORD 'rows_only'; END IF; END $$; " +
+            "CREATE TABLE IF NOT EXISTS fluxindex_vector_identity (store_key text PRIMARY KEY, identity_record text NOT NULL); " +
+            "GRANT USAGE ON SCHEMA public TO rows_only; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rows_only;");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddPostgreSQLVectorStore(
+            new NpgsqlConnectionStringBuilder(_db) { Username = "rows_only", Password = "rows_only" }.ConnectionString, embedder.Dimension, autoMigrate: false);
+        var provider = services.BuildServiceProvider();
+        _providers.Add(provider);
+        var store = (PostgreSQLVectorStore)provider.CreateScope().ServiceProvider.GetRequiredService<IVectorStore>();
+        store.BindIdentity(embedder.GetIdentity());
+        return store;
+    }
+
+    [Fact]
+    public async Task ARoleThatMayOnlyWriteRows_ResetsToAnotherModel_InTheSameTable()
+    {
+        var a = new FakeEmbedder("model-a", 4);
+        var b = new FakeEmbedder("model-b", 4);
+        var storeA = await RowsOnlyStoreAsync(a);
+        await SeedAsync(storeA, a, 3);
+
+        // The switch is refused without leaving a record of a table nobody can create.
+        await IndexerOver(storeA, a).Awaiting(i => i.SwitchEmbeddingAsync(b, cancellationToken: Ct))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*ResetEmbeddingAsync*");
+        (await ScalarAsync<long>("SELECT COUNT(*) FROM fluxindex_vector_identity")).Should().Be(1);
+
+        // Started with the next model, as an application whose setting changed is.
+        var storeB = await RowsOnlyStoreAsync(b);
+        (await IndexerOver(storeB, b).ResetEmbeddingAsync(cancellationToken: Ct)).Should().Be(3);
+
+        await SeedAsync(storeB, b, 2);
+        (await storeB.CountAsync(Ct)).Should().Be(2);
+        (await VectorTablesAsync()).Should().Equal("vectors");
+        (await storeB.GetRecordedIdentityAsync(Ct)).Should().Be(b.GetIdentity());
+        await storeA.Awaiting(s => s.StoreAsync(Chunk(a, "late", "text of the previous model"), Ct))
+            .Should().ThrowAsync<EmbeddingModelMismatchException>("the new record was written with the reset, not by the first writer afterwards");
+    }
+
+    [Fact]
+    public async Task AResetToAnotherDimension_ChangesNothing()
+    {
+        var a = new FakeEmbedder("model-a", 4);
+        var store = await RowsOnlyStoreAsync(a);
+        await SeedAsync(store, a, 2);
+
+        await IndexerOver(store, a).Awaiting(i => i.ResetEmbeddingAsync(new FakeEmbedder("model-b", 8), Ct))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*vector(4)*8 dimensions*nothing was reset*");
+
+        (await store.CountAsync(Ct)).Should().Be(2);
+        (await store.GetRecordedIdentityAsync(Ct)).Should().Be(a.GetIdentity());
+    }
+
+    [Fact]
+    public async Task ARoleThatMayOnlyWriteRows_ClearsTheStore_AndMayThenUseAnotherModel()
+    {
+        var a = new FakeEmbedder("model-a", 4);
+        var b = new FakeEmbedder("model-b", 4);
+        var storeA = await RowsOnlyStoreAsync(a);
+        await SeedAsync(storeA, a, 3);
+
+        await storeA.ClearAsync(Ct);
+
+        (await storeA.CountAsync(Ct)).Should().Be(0);
+        await SeedAsync(await RowsOnlyStoreAsync(b), b, 1);
+    }
+
+    [Fact]
+    public async Task AResetWaitsForAWriteInProgress_AndRemovesItsChunk()
+    {
+        var a = new FakeEmbedder("model-a", 4);
+        var b = new FakeEmbedder("model-b", 4);
+        var admin = Store(a);
+        await SeedAsync(admin, a, 2);
+        // An unfinished switch to the same model must not leave two spaces of it.
+        await admin.StoreInSpaceAsync(b.GetIdentity(), [Chunk(b, "c00", "half built")], Ct);
+        var writer = Store(a);
+        Task<int>? reset = null;
+        writer.AfterWriteLock = async ct =>
+        {
+            if (reset is not null)
+                return;
+            reset = Task.Run(() => admin.ResetActiveSpaceAsync(b.GetIdentity(), ct), ct);
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (!reset.IsCompleted && !await AdvisoryLockWaitedOnAsync() && DateTime.UtcNow < deadline)
+                await Task.Delay(50, ct);
+        };
+
+        await writer.StoreAsync(Chunk(a, "late", "written while the reset waits"), Ct);
+
+        (await reset!).Should().Be(3, "the reset saw the write that was in progress");
+        (await Store(b).CountAsync(Ct)).Should().Be(0);
+        (await ScalarAsync<long>("SELECT COUNT(*) FROM fluxindex_vector_identity")).Should().Be(1);
+    }
+
     private async Task<List<string>> VectorTablesAsync()
     {
         await using var connection = new NpgsqlConnection(_db);

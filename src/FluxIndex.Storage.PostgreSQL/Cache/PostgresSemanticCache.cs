@@ -208,8 +208,7 @@ public partial class PostgresSemanticCache : ISemanticCacheService, IDisposable
     public async Task ClearCacheAsync(CancellationToken cancellationToken = default)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        // TRUNCATE는 UNLOGGED 테이블에서 더 효율적
-        await context.Database.ExecuteSqlRawAsync("TRUNCATE TABLE semantic_cache", cancellationToken);
+        await PostgresTables.EmptyAsync(context, cancellationToken, "semantic_cache");
 
         LogCacheCleared(_logger);
     }

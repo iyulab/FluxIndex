@@ -1179,6 +1179,46 @@ public partial class Indexer
         return _vectorStore.DropEmbeddingSpaceAsync(identity, cancellationToken);
     }
 
+    /// <summary>
+    /// Discards every vector of the active embedding space and makes it the space of <paramref name="nextEmbedding"/>'s model,
+    /// in the same table and in one transaction. It is the way to change the model of an index that can be built again from its
+    /// source when <see cref="SwitchEmbeddingAsync"/> cannot run: a PostgreSQL role that may read and write rows but not create
+    /// tables. <b>The chunks are gone afterwards</b> - index the documents again; the keyword index keeps its entries until
+    /// then.
+    /// </summary>
+    /// <remarks>
+    /// The next model must have the dimension of the current table. Every store instance or process still bound to the previous
+    /// model gets <see cref="FluxIndex.Core.Domain.Exceptions.EmbeddingModelMismatchException"/> on its next write or search.
+    /// Supported by the PostgreSQL store (<c>AddPostgreSQLVectorStore</c>, <c>AddPostgreSQLStorage</c>).
+    /// </remarks>
+    /// <param name="nextEmbedding">The embedding service of the next model; null uses the one this indexer was built with.</param>
+    /// <param name="cancellationToken">Cancels the call; nothing is discarded then.</param>
+    /// <returns>How many chunks were removed.</returns>
+    /// <exception cref="ArgumentException">The service is the keyword-only placeholder (no model).</exception>
+    /// <exception cref="NotSupportedException">The vector store has no such step; use <see cref="IVectorStore.ClearAsync"/>.</exception>
+    /// <exception cref="InvalidOperationException">The next model's dimension is not the table's, or its probe vector has another length than it reports. Nothing was discarded.</exception>
+    public async Task<int> ResetEmbeddingAsync(IEmbeddingService? nextEmbedding = null, CancellationToken cancellationToken = default)
+    {
+        nextEmbedding ??= _embeddingService;
+        if (NoEmbeddingService.IsKeywordOnly(nextEmbedding))
+            throw new ArgumentException("The next embedding service must compute vectors; the keyword-only placeholder has no model to reset to.", nameof(nextEmbedding));
+
+        // A model that does not answer must fail before the vectors are gone, not on the first document afterwards.
+        var probe = await nextEmbedding.GenerateEmbeddingAsync(EmbeddingSwitchProbeText, cancellationToken);
+        var next = nextEmbedding.GetIdentity();
+        if (probe is not { Length: > 0 } || probe.Length != next.Dimension)
+            throw new InvalidOperationException(
+                $"The next embedding model {next} returned a {probe?.Length ?? 0}-dimensional probe vector but reports dimension {next.Dimension}; nothing was discarded.");
+
+        var removed = await _vectorStore.ResetActiveSpaceAsync(next, cancellationToken);
+        LogEmbeddingReset(_logger, next, removed);
+        await InvalidateReadCachesAsync(documentId: null, cancellationToken);
+        return removed;
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Reset the active embedding space to {Next}: {Removed} chunk(s) removed")]
+    private static partial void LogEmbeddingReset(ILogger logger, EmbeddingIdentity next, int removed);
+
     /// <summary>One build pass: embeds every chunk the space of <paramref name="next"/> lacks, batch by batch.</summary>
     private static async Task<int> BuildEmbeddingSpaceAsync(
         IVectorStore store, IEmbeddingService nextEmbedding, EmbeddingIdentity next, int batchSize, CancellationToken cancellationToken)

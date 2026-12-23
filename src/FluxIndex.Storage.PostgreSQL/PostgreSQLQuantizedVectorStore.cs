@@ -451,8 +451,7 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        await context.Database.ExecuteSqlRawAsync("TRUNCATE TABLE quantized_vectors", cancellationToken);
-        await context.Database.ExecuteSqlRawAsync("TRUNCATE TABLE vectors", cancellationToken);
+        await PostgresTables.EmptyAsync(context, cancellationToken, "quantized_vectors", "vectors");
     }
 
     #endregion

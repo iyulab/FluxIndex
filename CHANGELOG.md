@@ -9,6 +9,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Added
 - **Hybrid search says when its keyword index is empty.** The keyword leg reports `HybridLegStatus.IndexEmpty` instead of `Completed` with a count of 0 when the index holds no document, so "nothing matches" and "there was nothing to search" no longer look alike. The warning in the log is written only for that case and no longer blames an in-process index when a persisted one simply had no match. A keyword backend of your own can override `IKeywordSearchService.IsEmptyAsync`; the default reads its statistics.
+- **`Indexer.ResetEmbeddingAsync` changes the embedding model without creating a table (PostgreSQL).** It discards the vectors of the active space and records the next model in one transaction, so a role with only `SELECT, INSERT, UPDATE, DELETE` can change the model of an index it builds again from its source. The next model needs the dimension of the current table. Stores implement `IVectorStore.ResetActiveSpaceAsync`; the others throw `NotSupportedException`.
 - **`HybridSearchOptions.KeywordQuery`** gives the keyword leg its own text while the vector leg embeds the query.
 
 ### Changed
@@ -19,6 +20,8 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 - **Breaking: `IRankFusionService` and `RankFusionService`**, the second fusion, and the `rankFusionService` parameter of the `Retriever` constructor. **Migration**: `HybridFusion.Fuse` or `IHybridSearchService`.
 
 ### Fixed
+- **A PostgreSQL role without the TRUNCATE privilege can clear its store.** `ClearAsync` of the vector stores and the semantic cache uses `DELETE` when `TRUNCATE` is not allowed, and with `AutoMigrate` off it empties the tables of other embedding spaces instead of dropping them.
+- **An embedding switch that cannot create its table leaves no record of it.** With `AutoMigrate` off, `SwitchEmbeddingAsync` recorded the new space before it found the table missing.
 - **The guide describes the current behaviour**: Korean text is matched by character pairs, `AddSQLiteStorage()` suits a few thousand chunks, and the hybrid example is not RRF.
 
 ## [0.115.0] - 2026-12-23

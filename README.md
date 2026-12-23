@@ -63,6 +63,9 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
   the first switch, and each build pass reads both collections, so pass a large `BatchSize` there (3,000 chunks at 64 per
   batch took about 4 s). Qdrant has no transactions: a write that read the alias just before the switch can still land
   in the previous collection. Other stores report `IVectorStore.SupportsEmbeddingSpaces == false` and the call throws `NotSupportedException`.
+  **Without the right to create tables** (PostgreSQL, a role with `SELECT, INSERT, UPDATE, DELETE`): when the index can be built
+  again from its source and the next model has the same dimension, `await context.Indexer.ResetEmbeddingAsync(nextEmbeddingService)`
+  discards the vectors and records the next model in one transaction, in the table that is there. Index the documents again afterwards.
 - **Re-embedding into a new vector-space revision** — when the embedding library starts computing different vectors for the
   same model id (it reports a new `EmbeddingIdentity.VectorSpaceRevision`), each vector already carries the revision it was
   computed in (`DocumentChunk.VectorSpaceRevision`, set by the indexer). `await context.Indexer.CountVectorsOutsideCurrentSpaceAsync()`

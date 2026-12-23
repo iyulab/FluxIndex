@@ -178,6 +178,23 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
         }
     }
 
+    /// <summary>
+    /// Removes the rows of a space, and its table when this store made it: the <c>vectors</c> table stays, and so does every
+    /// table of a schema that belongs to someone else (<see cref="PostgreSQLOptions.AutoMigrate"/> off).
+    /// </summary>
+    private async Task RemoveSpaceTableAsync(FluxIndexDbContext context, string table, CancellationToken cancellationToken)
+    {
+        if (table != DefaultTable && _options.AutoMigrate)
+        {
+            await DropSpaceTableAsync(context, table, cancellationToken);
+            return;
+        }
+
+        if (table != DefaultTable && await FindTableAsync(context, table, cancellationToken) is null)
+            return;
+        await PostgresTables.EmptyAsync(context, cancellationToken, table);
+    }
+
     private async Task<SpaceState> ReadSpacesAsync(CancellationToken cancellationToken)
     {
         await using var context = await OpenIdentityTableAsync(cancellationToken);
@@ -243,9 +260,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
                 if (!_options.AutoMigrate)
                 {
                     if (await FindTableAsync(context, table, cancellationToken) is null)
-                        throw new InvalidOperationException(
-                            $"Embedding space table '{table}' does not exist and AutoMigrate is off, so it cannot be created. " +
-                            "Turn AutoMigrate on for the switch, or create the table like 'vectors' with the new dimension.");
+                        throw SpaceTableMissing(table);
                 }
                 else
                 {
@@ -421,7 +436,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
         var connection = context.Database.GetDbConnection();
         var dbTransaction = transaction.GetDbTransaction();
-        await ExecuteAsync(connection, dbTransaction, FormattableString.Invariant($"SELECT pg_advisory_xact_lock({SpaceLockKey})"), cancellationToken);
+        await LockSpacesAsync(connection, dbTransaction, cancellationToken);
 
         // Read again under the lock: another switch may have moved the pointer meanwhile.
         var state = await ReadSpacesAsync(connection, dbTransaction, cancellationToken);
@@ -466,14 +481,63 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
             return false;
 
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        if (table == DefaultTable)
-            await context.Database.ExecuteSqlRawAsync("TRUNCATE TABLE vectors", cancellationToken);
-        else
-            await DropSpaceTableAsync(context, table, cancellationToken);
+        await RemoveSpaceTableAsync(context, table, cancellationToken);
         _provisionedTables.TryRemove(table, out _);
         await context.Database.ExecuteSqlAsync($"DELETE FROM fluxindex_vector_identity WHERE store_key = {table}", cancellationToken);
         return true;
     }
+
+    private static InvalidOperationException SpaceTableMissing(string table) => new(
+        $"Embedding space table '{table}' does not exist and AutoMigrate is off, so it cannot be created. " +
+        "Turn AutoMigrate on for the switch, or create the table like 'vectors' with the new dimension. " +
+        "If the index can be built again from its source and the dimension stays the same, Indexer.ResetEmbeddingAsync needs no new table.");
+
+    /// <inheritdoc />
+    /// <remarks>Needs no more than SELECT, INSERT, UPDATE and DELETE on the tables.</remarks>
+    public override async Task<int> ResetActiveSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(space);
+        await using var context = await OpenIdentityTableAsync(cancellationToken)
+            ?? throw new InvalidOperationException(
+                $"Table '{IdentityTable}' does not exist and AutoMigrate is off, so the store cannot record which model its vectors belong to. " +
+                "Create it with the rest of the schema (store_key text primary key, identity_record text not null).");
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        var connection = context.Database.GetDbConnection();
+        var dbTransaction = transaction.GetDbTransaction();
+        await LockSpacesAsync(connection, dbTransaction, cancellationToken);
+
+        var state = await ReadSpacesAsync(connection, dbTransaction, cancellationToken);
+        var active = state.ActiveTable;
+        // pgvector keeps N of vector(N) as the type modifier; -1 is a column without a fixed size.
+        var dimension = Convert.ToInt32(
+            await ScalarAsync(connection, dbTransaction,
+                $"SELECT atttypmod FROM pg_attribute WHERE attrelid = to_regclass('\"{active}\"') AND attname = 'Embedding'", cancellationToken)
+                ?? throw new InvalidOperationException($"Table '{active}' does not exist; nothing was reset."),
+            System.Globalization.CultureInfo.InvariantCulture);
+        if (dimension > 0 && dimension != space.Dimension)
+            throw new InvalidOperationException(
+                $"Table '{active}' holds vector({dimension}) and the next model {space} has {space.Dimension} dimensions; nothing was reset. " +
+                "Another dimension needs a table of its own: switch with AutoMigrate on (Indexer.SwitchEmbeddingAsync).");
+
+        // A switch to this model that was begun and not finished has a table of its own; one model has one space.
+        foreach (var table in state.Tables.Where(t => t.Key != active && EmbeddingIdentityRecord.Parse(t.Value) == space).Select(t => t.Key))
+        {
+            if (await ScalarAsync(connection, dbTransaction, $"SELECT to_regclass('\"{table}\"')::text", cancellationToken) is string)
+                await ExecuteAsync(connection, dbTransaction, $"DELETE FROM \"{table}\"", cancellationToken);
+            await ExecuteAsync(connection, dbTransaction, "DELETE FROM fluxindex_vector_identity WHERE store_key = @key", cancellationToken, ("key", table));
+        }
+
+        var removed = await ExecuteAsync(connection, dbTransaction, $"DELETE FROM \"{active}\"", cancellationToken);
+        await ExecuteAsync(connection, dbTransaction,
+            "INSERT INTO fluxindex_vector_identity (store_key, identity_record) VALUES (@key, @value) ON CONFLICT (store_key) DO UPDATE SET identity_record = excluded.identity_record",
+            cancellationToken, ("key", active), ("value", EmbeddingIdentityRecord.Format(space)));
+        await transaction.CommitAsync(cancellationToken);
+        return removed;
+    }
+
+    /// <summary>Waits for every write in progress and holds back the next ones until the transaction ends.</summary>
+    private static Task<int> LockSpacesAsync(DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken) =>
+        ExecuteAsync(connection, transaction, FormattableString.Invariant($"SELECT pg_advisory_xact_lock({SpaceLockKey})"), cancellationToken);
 
     /// <summary>The table of <paramref name="space"/>, which must not be the active space; the active space must have an identity.</summary>
     private static string InactiveTableFor(SpaceState state, EmbeddingIdentity space)
@@ -500,6 +564,10 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
             return state;
 
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        // Refused before it is recorded: a record of a table nobody can create would outlive the failed switch.
+        if (!_options.AutoMigrate && await FindTableAsync(context, table, cancellationToken) is null)
+            throw SpaceTableMissing(table);
+
         await context.Database.ExecuteSqlAsync(
             $"INSERT INTO fluxindex_vector_identity (store_key, identity_record) VALUES ({table}, {EmbeddingIdentityRecord.Format(space)}) ON CONFLICT (store_key) DO NOTHING",
             cancellationToken);
@@ -522,7 +590,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
         return await command.ExecuteScalarAsync(cancellationToken);
     }
 
-    private static async Task ExecuteAsync(
+    private static async Task<int> ExecuteAsync(
         DbConnection connection, DbTransaction transaction, string sql, CancellationToken cancellationToken, params (string Name, object Value)[] parameters)
     {
         await using var command = connection.CreateCommand();
@@ -536,7 +604,7 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
             command.Parameters.Add(parameter);
         }
 
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "AutoMigrate is off and table {Table} does not exist: the embedding identity is not recorded, so a store bound to another model is not refused. Create the table with the rest of the schema (store_key text primary key, identity_record text not null) to turn the check on.")]
@@ -887,11 +955,11 @@ public partial class PostgreSQLVectorStore : VectorStoreBase, IVectorStore
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         foreach (var table in state.Tables.Keys.Where(t => t != DefaultTable))
         {
-            await DropSpaceTableAsync(context, table, cancellationToken);
+            await RemoveSpaceTableAsync(context, table, cancellationToken);
             _provisionedTables.TryRemove(table, out _);
         }
 
-        await context.Database.ExecuteSqlRawAsync("TRUNCATE TABLE vectors", cancellationToken);
+        await RemoveSpaceTableAsync(context, DefaultTable, cancellationToken);
     }
 
     /// <inheritdoc />

@@ -292,6 +292,13 @@ public partial class QuantizedVectorStoreDecorator : IQuantizedVectorStore
     public Task<bool> DropEmbeddingSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default)
         => _innerStore.DropEmbeddingSpaceAsync(space, cancellationToken);
 
+    public async Task<int> ResetActiveSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default)
+    {
+        var removed = await _innerStore.ResetActiveSpaceAsync(space, cancellationToken);
+        _quantizedEmbeddings.Clear(); // of chunks that are gone
+        return removed;
+    }
+
     #endregion
 
     #region IQuantizedVectorStore Implementation

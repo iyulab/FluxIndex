@@ -370,6 +370,18 @@ public interface IVectorStore
         throw new System.NotSupportedException($"{GetType().Name} does not keep embedding spaces, so it cannot drop one.");
 
     /// <summary>
+    /// Empties the active space and records <paramref name="space"/> as its model, in one step no write can come between: a
+    /// store still bound to the previous model is refused from then on. For an index that is built again from its source,
+    /// where a switch (<see cref="TryActivateSpaceAsync"/>) cannot run because this process may not create tables. The space
+    /// keeps its table, so <paramref name="space"/> must have the dimension that table was created with. Other spaces stay.
+    /// </summary>
+    /// <returns>How many chunks were removed.</returns>
+    /// <exception cref="System.NotSupportedException">The store has no such step (the default); clear it with <see cref="ClearAsync"/> and index with the next model.</exception>
+    /// <exception cref="System.InvalidOperationException"><paramref name="space"/> has another dimension than the active space, or the store cannot record an identity. Nothing was changed.</exception>
+    Task<int> ResetActiveSpaceAsync(EmbeddingIdentity space, CancellationToken cancellationToken = default) =>
+        throw new System.NotSupportedException($"{GetType().Name} cannot reset its embedding space in place; clear it (ClearAsync) and index with the next model.");
+
+    /// <summary>
     /// Verifies that the vector store is operational by testing a write+delete cycle.
     /// Returns false if the store is corrupted and attempts self-healing.
     /// </summary>
