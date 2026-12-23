@@ -498,7 +498,7 @@ public partial class Retriever
         {
             throw new InvalidOperationException(
                 "UseHybridSearch is enabled but IHybridSearchService is not registered. " +
-                "Register one (the builder registers HybridSearchService by default; AddQdrantWithHybridSearch registers Qdrant's) or leave UseHybridSearch unset.");
+                "Register one (the builder registers HybridSearchService by default, and AddQdrantWithHybridSearch does over a Qdrant store) or leave UseHybridSearch unset.");
         }
 
         if (options.UseReranker && _reranker == null)

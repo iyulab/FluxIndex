@@ -159,9 +159,10 @@ public static class ServiceCollectionExtensions
         });
         services.TryAddSingleton<IKeywordSearchService>(sp => sp.GetRequiredService<BM25SparseRetriever>());
 
-        // Register hybrid search service. Scoped, like the core service: it takes the graph leg's retriever, which takes a
+        // The core hybrid service over the Qdrant store, so a HybridSearchOptions means the same as with every other
+        // store. Scoped: it takes the graph leg's retriever, which takes a
         // scoped graph store on SQLite and PostgreSQL — a singleton would hold one scope's store for the process.
-        services.AddScoped<IHybridSearchService, QdrantHybridSearchService>();
+        services.AddScoped<IHybridSearchService, HybridSearchService>();
 
         return services;
     }

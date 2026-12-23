@@ -80,7 +80,6 @@ public class BuilderDefaultsYieldToRegistrationsTests
     [Fact]
     public void Hybrid_search_service_registered_through_ConfigureServices_is_the_one_resolved()
     {
-        // e.g. AddQdrantWithHybridSearch registers QdrantHybridSearchService this way.
         var hybrid = Substitute.For<IHybridSearchService>();
         var builder = FluxIndexContext.CreateBuilder().ConfigureServices(s => s.AddSingleton(hybrid));
 

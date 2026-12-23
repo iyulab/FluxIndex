@@ -237,7 +237,7 @@ vector-first (0.6 / 0.4); otherwise one or two words lean on the keyword leg (0.
 yourself to keep that ranking. The SDK builder and `AddFluxIndexCore()`
 register the tuning service; a hybrid service built without one throws `InvalidOperationException` when the option is
 on (since 0.93.0 — before, it fell back to the heuristic without saying so). `AppliedFusion.SelectedBy` says which: `Caller`, `DynamicAlphaTuning`, `QueryHeuristic`, or
-`ServiceDefault` (Qdrant's native hybrid fills unset values with RRF 0.7 / 0.3).
+`ServiceDefault` (the SQLite store's own hybrid search fills unset weights with its fixed defaults).
 
 `HybridSearchOptions.TimeoutMs` bounds the whole search (fusion selection, both legs, fusion): past it the call throws
 `TimeoutException` instead of returning what an interrupted leg left behind. Zero or less (the default) sets no limit;

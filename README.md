@@ -12,7 +12,7 @@ Each line: what it does · the entry point · how to turn it on. "Builder" is `F
 
 - **Hybrid search** (vector + BM25) — `IHybridSearchService`; `SearchOptions.UseHybridSearch` (unset = on whenever the
   service is registered). The builder registers `HybridSearchService` by default; a storage package's persistent keyword
-  index replaces the in-memory BM25 leg. Qdrant's native hybrid: `AddQdrantWithHybridSearch`. Fusion: set
+  index replaces the in-memory BM25 leg. Over a Qdrant store without the builder: `AddQdrantWithHybridSearch` registers the same service. Fusion: set
   `HybridSearchOptions.FusionMethod`/`VectorWeight`/`SparseWeight` (from the SDK: `SearchOptions.FusionMethod`/`VectorWeight`/
   `KeywordWeight`/`RrfK` on `Retriever.SearchAsync`) and they are used as given; leave any unset and the service chooses it per query (Dynamic Alpha Tuning with `EnableDynamicAlphaTuning`, otherwise a query heuristic).
   `IHybridSearchService.SearchAsync` returns a `HybridSearchResponse`: `Results`, `Fusion` (the method, weights and who
