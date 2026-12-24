@@ -7,6 +7,12 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+### Added
+- **A product quantizer is trained once.** The SQLite and PostgreSQL quantized stores keep its codebook beside the copies made with it, and a restarted app takes it for its searches and writes; before, quantized search did not work until the quantizer was trained again, and then compared new codes with old ones that meant something else. `IQuantizedVectorStore.LoadQuantizerAsync` loads it explicitly and says whether training is needed; `ICodebookQuantizer` is the interface for a quantizer of your own. With `AutoMigrate` off on PostgreSQL, create `fluxindex_quantizer_codebooks` (see `docs/REFERENCE.md`).
+
+### Changed
+- **Breaking by observation: product-quantized copies made with another codebook are not searched.** After training again, and for copies written by an earlier version, run `VectorQuantizationMigrationService.MigrateAllAsync` once; until then a search with rerank answers from the full vectors and a warning names how many copies were left out. Scalar and binary quantization are not affected.
+
 ### Documentation
 - **The README lists each feature in one line; the details are in `docs/FEATURES.md`.**
 - **`docs/QUALITY-BENCHMARKS.md` compares keyword search with Lucene on the same passages and gives Recall@100, and `benchmarks/retrieval` holds the programs that produce the numbers.** With a Korean morphological analyzer Lucene ranks better than the built-in keyword index.

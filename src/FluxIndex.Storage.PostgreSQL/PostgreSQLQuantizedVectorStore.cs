@@ -39,6 +39,30 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
     public IVectorQuantizer? Quantizer => _quantizer;
     public bool SupportsQuantization => true;
 
+    /// <inheritdoc />
+    public async Task<bool> LoadQuantizerAsync(CancellationToken cancellationToken = default)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await HasCodebookTableAsync(context, cancellationToken))
+            return _quantizer is not ICodebookQuantizer { IsTrained: false };
+        return await QuantizerCodebooks.LoadAsync(context, _quantizer, cancellationToken);
+    }
+
+    /// <summary>Keeps the codebook of the copies about to be written, before them: a copy without its codebook is never found.</summary>
+    private async Task SaveCodebookAsync(CancellationToken cancellationToken)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await HasCodebookTableAsync(context, cancellationToken))
+            return;
+        await QuantizerCodebooks.SaveAsync(context, _quantizer, cancellationToken);
+    }
+
+    // Absent when the schema is managed outside (AutoMigrate off) and does not have it yet: the codebook then lives in memory.
+    private static async Task<bool> HasCodebookTableAsync(FluxIndexQuantizedDbContext context, CancellationToken cancellationToken)
+        => await context.Database
+            .SqlQuery<bool>($"SELECT to_regclass({QuantizerCodebooks.Table}) IS NOT NULL AS \"Value\"")
+            .SingleAsync(cancellationToken);
+
     #region IVectorStore Implementation
 
     public async Task<string> StoreAsync(DocumentChunk chunk, CancellationToken cancellationToken = default)
@@ -53,7 +77,9 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
         {
             try
             {
+                await LoadQuantizerAsync(cancellationToken);
                 var quantized = await _quantizer.QuantizeAsync(chunk.Embedding, cancellationToken);
+                await SaveCodebookAsync(cancellationToken);
                 var quantizedEntity = CreateQuantizedEntity(chunkId, quantized);
                 context.QuantizedVectors.Add(quantizedEntity);
             }
@@ -96,8 +122,10 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
                 try
                 {
                     var embeddings = embeddingsToQuantize.Select(x => x.Embedding!);
+                    await LoadQuantizerAsync(cancellationToken);
                     var quantizedList = await _quantizer.QuantizeBatchAsync(embeddings, cancellationToken);
                     var quantizedArray = quantizedList.ToArray();
+                    await SaveCodebookAsync(cancellationToken);
 
                     for (int i = 0; i < quantizedArray.Length; i++)
                     {
@@ -172,7 +200,9 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
 
         try
         {
-            var quantized = await _quantizer.QuantizeBatchAsync(embedded.Select(c => c.Embedding!), cancellationToken);
+            await LoadQuantizerAsync(cancellationToken);
+            var quantized = (await _quantizer.QuantizeBatchAsync(embedded.Select(c => c.Embedding!), cancellationToken)).ToList();
+            await SaveCodebookAsync(cancellationToken);
             foreach (var (chunk, vector) in embedded.Zip(quantized))
                 result[ResolveChunkId(chunk)] = vector;
         }
@@ -451,7 +481,7 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        await PostgresTables.EmptyAsync(context, cancellationToken, "quantized_vectors", "vectors");
+        await PostgresTables.EmptyAsync(context, cancellationToken, [.. await HasCodebookTableAsync(context, cancellationToken) ? [QuantizerCodebooks.Table] : Array.Empty<string>(), "quantized_vectors", "vectors"]);
     }
 
     #endregion
@@ -467,6 +497,7 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
         var chunkId = ResolveChunkId(chunk);
         var id = ChunkStorageId.ToStorageGuid(chunkId);
         await UpsertRowAsync(context, chunk, chunkId, id, cancellationToken);
+        await SaveCodebookAsync(cancellationToken);
         context.QuantizedVectors.Add(CreateQuantizedEntity(chunkId, quantizedEmbedding));
         await context.SaveChangesAsync(cancellationToken);
 
@@ -478,6 +509,7 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
         CancellationToken cancellationToken = default)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        await SaveCodebookAsync(cancellationToken);
         var items = chunksWithQuantized.ToList();
         var ids = new List<string>();
 
@@ -504,7 +536,14 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         FluxIndex.Core.Application.Services.Base.VectorStoreBase.ValidateFilters(filters);
-        var quantizedEntities = await context.QuantizedVectors.ToListAsync(cancellationToken);
+        // A copy made with another codebook is left out: its codes mean something else.
+        var stored = await context.QuantizedVectors.ToListAsync(cancellationToken);
+        var quantizedEntities = stored
+            .Select(e => (e.ChunkId, Vector: DeserializeQuantizedVector(e)))
+            .Where(e => QuantizerCodebooks.SameCodebook(queryQuantized, e.Vector))
+            .ToList();
+        if (quantizedEntities.Count < stored.Count)
+            LogOtherCodebook(_logger, stored.Count - quantizedEntities.Count, stored.Count);
         if (quantizedEntities.Count == 0) return Enumerable.Empty<(DocumentChunk, float)>();
 
         // A filter narrows the candidates before they are ranked (IVectorStore filter contract), so the top-K is the
@@ -525,7 +564,7 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
             .Select(e => new
             {
                 ChunkId = e.ChunkId,
-                Distance = _quantizer.ComputeDistance(queryQuantized, DeserializeQuantizedVector(e))
+                Distance = _quantizer.ComputeDistance(queryQuantized, e.Vector)
             })
             .OrderBy(x => x.Distance)
             .Take(topK * 2)
@@ -854,6 +893,9 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to auto-quantize embedding for chunk {ChunkId}")]
     private static partial void LogAutoQuantizeFailed(ILogger logger, Exception exception, Guid chunkId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} of {Total} quantized copies were made with another codebook and are not searched; quantize the stored chunks again (VectorQuantizationMigrationService)")]
+    private static partial void LogOtherCodebook(ILogger logger, int count, int total);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to batch quantize embeddings")]
     private static partial void LogBatchQuantizeFailed(ILogger logger, Exception exception);

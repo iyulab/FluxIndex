@@ -171,7 +171,8 @@ document's `AIExtractedMetadata`. Asking without a registered extractor throws; 
 `SearchQuantizedAsync` needs the context's `IVectorStore` to be one of those quantized stores
 (`IQuantizedVectorStore`; `SupportsQuantization` reports it) — register it as the vector store through
 `ConfigureServices(s => s.AddSQLiteQuantizedVectorStore("vectors.db"))` instead of `UseSQLite` + `AddSQLiteStorage`,
-which register the plain store; with a plain store the call throws `InvalidOperationException`.
+which register the plain store; with a plain store the call throws `InvalidOperationException`. A product quantizer
+is trained once: the quantized stores keep its codebook (`IQuantizedVectorStore.LoadQuantizerAsync`).
 
 ## Storage
 

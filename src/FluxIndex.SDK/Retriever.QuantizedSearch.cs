@@ -110,6 +110,7 @@ public partial class Retriever
             });
 
             // Quantize query
+            await _quantizedVectorStore.LoadQuantizerAsync(cancellationToken);
             var quantizedQuery = await quantizer.QuantizeAsync(queryEmbedding, cancellationToken);
 
             progress?.Report(new SearchProgress
@@ -273,6 +274,7 @@ public partial class Retriever
             });
 
             // Quantize query
+            await _quantizedVectorStore.LoadQuantizerAsync(cancellationToken);
             var quantizedQuery = await quantizer.QuantizeAsync(queryEmbedding, cancellationToken);
 
             progress?.Report(new SearchProgress

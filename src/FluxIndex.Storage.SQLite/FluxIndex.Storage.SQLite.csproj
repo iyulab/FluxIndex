@@ -39,6 +39,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\DocumentIdPages.cs" Link="Shared\DocumentIdPages.cs" />
+    <Compile Include="..\Shared\QuantizerCodebooks.cs" Link="Shared\QuantizerCodebooks.cs" />
   </ItemGroup>
 
   <ItemGroup>

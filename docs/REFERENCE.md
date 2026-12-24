@@ -411,8 +411,22 @@ services.AddQuantizedVectorStoreDecorator(autoQuantize: true);
 ```
 
 No dimension is needed: scalar and binary quantization take the length of each vector, product quantization that of its
-training vectors. Pass `dimension` to refuse every other length. A trained product quantizer lives in memory: train it again
-after a restart, and quantize the stored chunks again with it.
+training vectors. Pass `dimension` to refuse every other length.
+
+The SQLite and PostgreSQL quantized stores keep a trained product quantizer's codebook beside the copies made with it (table
+`fluxindex_quantizer_codebooks`), so an app trains once: after a restart its searches and writes take the last saved codebook.
+`IQuantizedVectorStore.LoadQuantizerAsync` does that explicitly and returns false when there is nothing to take, which tells an
+app whether to train:
+
+```csharp
+if (!await quantizedStore.LoadQuantizerAsync())
+    await quantizedStore.Quantizer!.TrainAsync(sampleVectors);
+```
+
+Training again makes a new codebook. Copies of the former one are not searched until they are made again with the migration below;
+a search logs how many it left out. The in-memory decorator (`AddQuantizedVectorStoreDecorator`) keeps neither copies nor codebook
+across a restart. With `AutoMigrate` off on PostgreSQL, create the table yourself — `codebook_id text primary key, codebook bytea
+not null, saved_at bigint not null` — or the codebook is not kept.
 
 ### Two-Stage Search
 

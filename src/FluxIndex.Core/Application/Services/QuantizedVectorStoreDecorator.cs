@@ -348,6 +348,7 @@ public partial class QuantizedVectorStoreDecorator : IQuantizedVectorStore
 
         // Compute distances to all quantized vectors, nearest first (lower is better)
         var candidates = _quantizedEmbeddings
+            .Where(kvp => string.Equals(kvp.Value.Metadata?.CodebookId, queryQuantized.Metadata?.CodebookId, StringComparison.Ordinal))
             .Select(kvp => (Id: kvp.Key, Distance: _quantizer.ComputeDistance(queryQuantized, kvp.Value)))
             .OrderBy(c => c.Distance)
             .ToList();

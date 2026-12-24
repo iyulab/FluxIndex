@@ -120,6 +120,8 @@ public partial class VectorQuantizationMigrationService
         LogVectorQuantizationMigration4(_logger, documentIdList.Count);
 
         var processedCount = 0;
+        if (_vectorStore is IQuantizedVectorStore quantizedStore)
+            await quantizedStore.LoadQuantizerAsync(cancellationToken);
 
         foreach (var documentId in documentIdList)
         {

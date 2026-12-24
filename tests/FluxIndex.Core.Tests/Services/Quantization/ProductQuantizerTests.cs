@@ -442,6 +442,61 @@ public class ProductQuantizerTests
         Assert.False(quantizer.IsTrained);
     }
 
+    [Fact]
+    public async Task ALoadedCodebook_GivesTheSameCodes()
+    {
+        var trained = Unconfigured(o => o.CodebookSize = 8);
+        Assert.Null(trained.ExportCodebook());
+        await trained.TrainAsync(GenerateTrainingVectors(20, 24), TestContext.Current.CancellationToken);
+        var codebook = trained.ExportCodebook()!;
+
+        var loaded = Unconfigured(o => o.CodebookSize = 8);
+        Assert.True(loaded.TryLoadCodebook(codebook.Data));
+
+        var vector = GenerateTrainingVectors(1, 24)[0];
+        var expected = await trained.QuantizeAsync(vector, TestContext.Current.CancellationToken);
+        var actual = await loaded.QuantizeAsync(vector, TestContext.Current.CancellationToken);
+        Assert.Equal(expected.Data, actual.Data);
+        Assert.Equal(codebook.Id, actual.Metadata!.CodebookId);
+        Assert.Equal(await trained.DequantizeAsync(expected, TestContext.Current.CancellationToken),
+            await loaded.DequantizeAsync(actual, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ACodebookThatDoesNotFitTheOptions_IsNotLoaded()
+    {
+        var trained = Unconfigured(o => o.CodebookSize = 8);
+        await trained.TrainAsync(GenerateTrainingVectors(20, 24), TestContext.Current.CancellationToken);
+        var data = trained.ExportCodebook()!.Data;
+
+        foreach (var other in new[]
+        {
+            Unconfigured(o => o.CodebookSize = 16),
+            Unconfigured(o => { o.CodebookSize = 8; o.Dimension = 32; }),
+            Unconfigured(o => { o.CodebookSize = 8; o.NumSubvectors = 6; }),
+        })
+        {
+            Assert.False(other.TryLoadCodebook(data));
+            Assert.False(other.IsTrained);
+        }
+
+        Assert.False(Unconfigured(o => o.CodebookSize = 8).TryLoadCodebook(data[..^1]));
+        Assert.False(Unconfigured(o => o.CodebookSize = 8).TryLoadCodebook([]));
+    }
+
+    [Fact]
+    public async Task VectorsOfTwoTrainings_AreNotCompared()
+    {
+        var quantizer = Unconfigured(o => o.CodebookSize = 8);
+        var vectors = GenerateTrainingVectors(40, 24);
+        await quantizer.TrainAsync(vectors.Take(20), TestContext.Current.CancellationToken);
+        var before = await quantizer.QuantizeAsync(vectors[0], TestContext.Current.CancellationToken);
+        await quantizer.TrainAsync(vectors.Skip(20), TestContext.Current.CancellationToken);
+        var after = await quantizer.QuantizeAsync(vectors[0], TestContext.Current.CancellationToken);
+
+        Assert.Throws<ArgumentException>(() => quantizer.ComputeDistance(before, after));
+    }
+
     private ProductQuantizer Unconfigured(Action<QuantizationOptions> configure)
     {
         var options = new QuantizationOptions { Type = QuantizationType.ProductQuantization, KMeansIterations = 2 };

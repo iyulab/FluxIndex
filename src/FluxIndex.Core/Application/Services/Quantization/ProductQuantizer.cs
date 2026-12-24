@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using FluxIndex.Core.Application.Interfaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -10,7 +12,7 @@ namespace FluxIndex.Core.Application.Services.Quantization;
 /// 벡터를 서브벡터로 분할하고 각각을 코드북으로 양자화
 /// 높은 압축률과 빠른 거리 계산 제공
 /// </summary>
-public partial class ProductQuantizer : IVectorQuantizer
+public partial class ProductQuantizer : ICodebookQuantizer
 {
     private readonly QuantizationOptions _options;
     private readonly ILogger<ProductQuantizer> _logger;
@@ -23,6 +25,7 @@ public partial class ProductQuantizer : IVectorQuantizer
     private int _numSubvectors;
     private int _subvectorDimension;
     private bool _isTrained;
+    private QuantizerCodebook? _exported;
 
     // 사전 계산된 거리 테이블은 BuildDistanceTable() 메서드로 생성
 
@@ -114,7 +117,8 @@ public partial class ProductQuantizer : IVectorQuantizer
             Metadata = new QuantizationMetadata
             {
                 NumSubvectors = _numSubvectors,
-                CodebookSize = _options.CodebookSize
+                CodebookSize = _options.CodebookSize,
+                CodebookId = _exported!.Id
             }
         };
     }
@@ -159,6 +163,9 @@ public partial class ProductQuantizer : IVectorQuantizer
     {
         if (!_isTrained)
             throw new InvalidOperationException("Product quantizer must be trained before use");
+
+        if (!string.Equals(a.Metadata?.CodebookId, b.Metadata?.CodebookId, StringComparison.Ordinal))
+            throw new ArgumentException("Quantized vectors must be made with the same codebook");
 
         if (a.Data.Length != b.Data.Length)
             throw new ArgumentException("Quantized vectors must have the same size");
@@ -279,10 +286,81 @@ public partial class ProductQuantizer : IVectorQuantizer
             _codebooks[m] = await TrainCodebookAsync(subvectors, cancellationToken);
         }
 
+        _exported = Export();
         _isTrained = true;
 
         LogProductQuantizer1(_logger);
     }
+
+    #region Codebook
+
+    // Format, dimension, subvectors, codebook size (little-endian int32 each), then the codewords as little-endian float32.
+    private const int CodebookFormat = 1;
+    private const int CodebookHeader = 4 * sizeof(int);
+
+    /// <inheritdoc />
+    public QuantizerCodebook? ExportCodebook() => _isTrained ? _exported : null;
+
+    /// <inheritdoc />
+    public bool TryLoadCodebook(byte[] data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (data.Length < CodebookHeader || ReadInt(data, 0) != CodebookFormat)
+            return false;
+
+        var (dimension, numSubvectors, codebookSize) = (ReadInt(data, 1), ReadInt(data, 2), ReadInt(data, 3));
+        if (codebookSize != _options.CodebookSize
+            || dimension <= 0 || numSubvectors <= 0 || dimension % numSubvectors != 0
+            || (_options.Dimension is { } configured && configured != dimension)
+            || (_options.NumSubvectors ?? DefaultNumSubvectors(dimension)) != numSubvectors
+            || data.Length != CodebookHeader + (long)dimension * codebookSize * sizeof(float))
+        {
+            return false;
+        }
+
+        var size = dimension / numSubvectors;
+        var codebooks = new float[numSubvectors][][];
+        var rest = data.AsSpan(CodebookHeader);
+        for (var m = 0; m < numSubvectors; m++)
+        {
+            codebooks[m] = new float[codebookSize][];
+            for (var k = 0; k < codebookSize; k++)
+            {
+                codebooks[m][k] = new float[size];
+                for (var d = 0; d < size; d++, rest = rest[sizeof(float)..])
+                    codebooks[m][k][d] = BinaryPrimitives.ReadSingleLittleEndian(rest);
+            }
+        }
+
+        SetLayout(dimension);
+        _codebooks = codebooks;
+        _exported = Named(data);
+        _isTrained = true;
+        return true;
+    }
+
+    private QuantizerCodebook Export()
+    {
+        var data = new byte[CodebookHeader + _dimension * _options.CodebookSize * sizeof(float)];
+        int[] header = [CodebookFormat, _dimension, _numSubvectors, _options.CodebookSize];
+        for (var i = 0; i < header.Length; i++)
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(i * sizeof(int)), header[i]);
+
+        var rest = data.AsSpan(CodebookHeader);
+        foreach (var value in _codebooks.SelectMany(codebook => codebook).SelectMany(codeword => codeword))
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(rest, value);
+            rest = rest[sizeof(float)..];
+        }
+
+        return Named(data);
+    }
+
+    private static QuantizerCodebook Named(byte[] data) => new(Convert.ToHexStringLower(SHA256.HashData(data).AsSpan(0, 16)), data);
+
+    private static int ReadInt(byte[] data, int index) => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(index * sizeof(int)));
+
+    #endregion
 
     #region K-Means Training
 

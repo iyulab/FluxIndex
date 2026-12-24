@@ -38,6 +38,7 @@ internal sealed class PostgreSQLQuantizedStorageInitializer : IStorageInitialize
 
         RelationalSchemaProvisioner.ProvisionTables(context);
         TotalChunksBackfill.Run(context, "vectors");
+        context.Database.ExecuteSqlRaw(Shared.QuantizerCodebooks.CreateTableSql("bytea"));
     }
 }
 

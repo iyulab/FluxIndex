@@ -38,6 +38,22 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
     public IVectorQuantizer? Quantizer => _quantizer;
     public bool SupportsQuantization => true;
 
+    /// <inheritdoc />
+    public async Task<bool> LoadQuantizerAsync(CancellationToken cancellationToken = default)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        await EnsureInitializedAsync(cancellationToken);
+        return await QuantizerCodebooks.LoadAsync(context, _quantizer, cancellationToken);
+    }
+
+    /// <summary>Keeps the codebook of the copies about to be written, before them: a copy without its codebook is never found.</summary>
+    private async Task SaveCodebookAsync(CancellationToken cancellationToken)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        await EnsureInitializedAsync(cancellationToken);
+        await QuantizerCodebooks.SaveAsync(context, _quantizer, cancellationToken);
+    }
+
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken = default)
     {
         if (_initialized) return;
@@ -49,6 +65,7 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
             await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
             SQLiteSchemaProvisioner.Provision(context);
             await TotalChunksBackfill.RunAsync(context, "vectors", cancellationToken);
+            await context.Database.ExecuteSqlRawAsync(QuantizerCodebooks.CreateTableSql("BLOB"), cancellationToken);
             _initialized = true;
         }
         finally
@@ -72,7 +89,9 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
         {
             try
             {
+                await LoadQuantizerAsync(cancellationToken);
                 var quantized = await _quantizer.QuantizeAsync(chunk.Embedding, cancellationToken);
+                await SaveCodebookAsync(cancellationToken);
                 var quantizedEntity = CreateQuantizedEntity(id, quantized);
                 context.QuantizedVectors.Add(quantizedEntity);
             }
@@ -116,8 +135,10 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
                 try
                 {
                     var embeddings = embeddingsToQuantize.Select(x => x.Embedding!);
+                    await LoadQuantizerAsync(cancellationToken);
                     var quantizedList = await _quantizer.QuantizeBatchAsync(embeddings, cancellationToken);
                     var quantizedArray = quantizedList.ToArray();
+                    await SaveCodebookAsync(cancellationToken);
 
                     for (int i = 0; i < quantizedArray.Length; i++)
                     {
@@ -193,7 +214,9 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
 
         try
         {
-            var quantized = await _quantizer.QuantizeBatchAsync(embedded.Select(c => c.Embedding!), cancellationToken);
+            await LoadQuantizerAsync(cancellationToken);
+            var quantized = (await _quantizer.QuantizeBatchAsync(embedded.Select(c => c.Embedding!), cancellationToken)).ToList();
+            await SaveCodebookAsync(cancellationToken);
             foreach (var (chunk, vector) in embedded.Zip(quantized))
                 result[ResolveChunkId(chunk)] = vector;
         }
@@ -478,6 +501,7 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         await EnsureInitializedAsync(cancellationToken);
 
+        await context.Database.ExecuteSqlRawAsync("DELETE FROM " + QuantizerCodebooks.Table, cancellationToken);
         context.QuantizedVectors.RemoveRange(context.QuantizedVectors.AsTracking());
         context.Vectors.RemoveRange(context.Vectors.AsTracking());
         await context.SaveChangesAsync(cancellationToken);
@@ -497,6 +521,7 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
 
         var id = ResolveChunkId(chunk);
         await UpsertRowAsync(context, chunk, id, cancellationToken);
+        await SaveCodebookAsync(cancellationToken);
         context.QuantizedVectors.Add(CreateQuantizedEntity(id, quantizedEmbedding));
         await context.SaveChangesAsync(cancellationToken);
 
@@ -510,6 +535,7 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         await EnsureInitializedAsync(cancellationToken);
 
+        await SaveCodebookAsync(cancellationToken);
         var items = chunksWithQuantized.ToList();
         var ids = new List<string>();
 
@@ -537,7 +563,14 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
         Core.Application.Services.Base.VectorStoreBase.ValidateFilters(filters);
         await EnsureInitializedAsync(cancellationToken);
 
-        var quantizedEntities = await context.QuantizedVectors.ToListAsync(cancellationToken);
+        // A copy made with another codebook is left out: its codes mean something else.
+        var stored = await context.QuantizedVectors.ToListAsync(cancellationToken);
+        var quantizedEntities = stored
+            .Select(e => (e.ChunkId, Vector: DeserializeQuantizedVector(e)))
+            .Where(e => QuantizerCodebooks.SameCodebook(queryQuantized, e.Vector))
+            .ToList();
+        if (quantizedEntities.Count < stored.Count)
+            LogOtherCodebook(_logger, stored.Count - quantizedEntities.Count, stored.Count);
         if (quantizedEntities.Count == 0) return Enumerable.Empty<(DocumentChunk, float)>();
 
         // A filter narrows the candidates before they are ranked (IVectorStore filter contract), so the top-K is the
@@ -554,7 +587,7 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
             .Select(e => new
             {
                 ChunkId = e.ChunkId,
-                Distance = _quantizer.ComputeDistance(queryQuantized, DeserializeQuantizedVector(e))
+                Distance = _quantizer.ComputeDistance(queryQuantized, e.Vector)
             })
             .OrderBy(x => x.Distance)
             .Take(topK * 2)
@@ -749,6 +782,9 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to auto-quantize embedding for chunk {ChunkId}")]
     private static partial void LogAutoQuantizeFailed(ILogger logger, Exception exception, string chunkId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} of {Total} quantized copies were made with another codebook and are not searched; quantize the stored chunks again (VectorQuantizationMigrationService)")]
+    private static partial void LogOtherCodebook(ILogger logger, int count, int total);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to batch quantize embeddings")]
     private static partial void LogBatchQuantizeFailed(ILogger logger, Exception exception);

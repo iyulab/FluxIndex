@@ -436,6 +436,7 @@ public partial class HybridSearchService : IHybridSearchService
         try
         {
             // 쿼리 벡터 양자화
+            await quantizedStore.LoadQuantizerAsync(cancellationToken);
             var quantizedQuery = await _quantizer.QuantizeAsync(embedding, cancellationToken);
 
             var legSize = VectorLegSize(options);

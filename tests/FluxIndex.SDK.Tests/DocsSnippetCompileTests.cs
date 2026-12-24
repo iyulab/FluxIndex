@@ -220,6 +220,8 @@ public class DocsSnippetCompileTests
             [
                 StandIn("FluxIndex.Core.Application.Interfaces.IHybridSearchService", "hybridSearch"),
                 StandIn("FluxIndex.Core.Application.Interfaces.CommunityHierarchy", "hierarchy"),
+                StandIn("FluxIndex.Core.Application.Interfaces.IQuantizedVectorStore", "quantizedStore"),
+                StandIn("System.Collections.Generic.List<float[]>", "sampleVectors"),
                 StandIn("string", "startId"), StandIn("string", "endId"), StandIn("string", "content"),
                 StandIn("string", "oldDocId"), StandIn("string", "newDocId"), StandIn("string", "newPath"),
                 StandIn("System.Collections.Generic.IReadOnlyDictionary<string, string>", "chunkIdMap"),

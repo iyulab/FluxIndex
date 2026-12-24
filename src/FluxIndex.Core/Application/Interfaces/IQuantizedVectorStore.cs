@@ -118,6 +118,16 @@ public interface IQuantizedVectorStore : IVectorStore
     Task<QuantizedStorageStats> GetQuantizedStatsAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Makes <see cref="Quantizer"/> ready: an untrained quantizer that learns a codebook (product quantization) takes the
+    /// one this store kept with its copies. Returns false when there is none and the quantizer needs training. Searches of
+    /// this library call it before they quantize the query; call it at start to learn whether to train.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>True if the quantizer can be used</returns>
+    Task<bool> LoadQuantizerAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(Quantizer is { IsTrained: true } or not (null or ICodebookQuantizer));
+
+    /// <summary>
     /// The quantizer used by this store.
     /// </summary>
     IVectorQuantizer? Quantizer { get; }

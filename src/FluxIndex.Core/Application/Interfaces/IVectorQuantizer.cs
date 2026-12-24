@@ -158,6 +158,12 @@ public class QuantizationMetadata
     public int CodebookSize { get; init; }
 
     /// <summary>
+    /// The codebook this vector was made with (<see cref="QuantizerCodebook.Id"/>); <c>null</c> for a quantizer that learns
+    /// nothing. Two vectors of different codebooks cannot be compared.
+    /// </summary>
+    public string? CodebookId { get; init; }
+
+    /// <summary>
     /// 메타데이터 바이트 크기
     /// </summary>
     public static int SizeBytes => sizeof(float) * 4 + sizeof(int) * 2; // 24 bytes
