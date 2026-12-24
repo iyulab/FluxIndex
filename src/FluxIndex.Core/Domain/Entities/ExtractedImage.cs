@@ -128,6 +128,11 @@ public class ExtractedImage
             "image/bmp" => ".bmp",
             "image/tiff" => ".tiff",
             "image/ico" or "image/x-icon" => ".ico",
+            "image/emf" or "image/x-emf" => ".emf",
+            "image/wmf" or "image/x-wmf" => ".wmf",
+            "image/jp2" => ".jp2",
+            "image/j2c" => ".j2c",
+            "image/vnd.ms-photo" or "image/jxr" => ".wdp",
             _ => ".bin"
         };
     }

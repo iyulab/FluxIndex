@@ -206,7 +206,7 @@ public class DocumentProcessingPipelineImageTests : IDisposable
         Assert.True(result.Images.ContainsKey("img_gif.gif"));
         Assert.True(result.Images.ContainsKey("img_webp.webp"));
         Assert.True(result.Images.ContainsKey("img_svg.svg"));
-        Assert.True(result.Images.ContainsKey("img_unknown.jpg")); // Default to .jpg
+        Assert.True(result.Images.ContainsKey("img_unknown.bin")); // not named as a format it is not
     }
 
     [Fact]

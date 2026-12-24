@@ -5,6 +5,7 @@ using global::FileFlux.Core.Infrastructure.Readers;
 using global::FileFlux.Infrastructure.Conversion;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using ExtractedImage = FluxIndex.Core.Domain.Entities.ExtractedImage;
 using IFluxIndexEmbeddingService = FluxIndex.Core.Application.Interfaces.IEmbeddingService;
 using IFluxIndexTextCompletionService = Flux.Abstractions.ITextCompletionService;
 using IFluxIndexContextualEnrichmentService = FluxIndex.Core.Application.Interfaces.IContextualEnrichmentService;
@@ -177,7 +178,7 @@ public partial class DocumentProcessingPipeline
                         foreach (var image in rawContent.Images.Where(i => i.Data != null && i.Data.Length > 0))
                         {
                             var imageId = image.Id ?? $"img_{result.Images.Count:D3}";
-                            var imageExtension = GetImageExtension(image.MimeType);
+                            var imageExtension = ExtractedImage.GetExtensionFromMimeType(image.MimeType ?? string.Empty);
                             var fileName = $"{imageId}{imageExtension}";
                             if (!result.Images.ContainsKey(fileName))
                             {
@@ -451,7 +452,7 @@ public partial class DocumentProcessingPipeline
                 foreach (var image in rawContent?.Images.Where(i => i.Data != null && i.Data.Length > 0) ?? [])
                 {
                     var imageId = image.Id ?? $"img_{result.Images.Count:D3}";
-                    var imageExtension = GetImageExtension(image.MimeType);
+                    var imageExtension = ExtractedImage.GetExtensionFromMimeType(image.MimeType ?? string.Empty);
                     var fileName = $"{imageId}{imageExtension}";
                     if (!result.Images.ContainsKey(fileName))
                     {
@@ -1057,18 +1058,6 @@ JSON response:";
         var otherCount = text.Length - cjkCount;
 
         return (cjkCount / 2) + (otherCount / 4);
-    }
-
-    private static string GetImageExtension(string? mimeType)
-    {
-        return mimeType?.ToLowerInvariant() switch
-        {
-            "image/png" => ".png",
-            "image/gif" => ".gif",
-            "image/webp" => ".webp",
-            "image/svg+xml" => ".svg",
-            _ => ".jpg"
-        };
     }
 
     #region LoggerMessage Definitions

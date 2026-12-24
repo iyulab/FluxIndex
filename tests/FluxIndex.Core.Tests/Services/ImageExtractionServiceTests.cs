@@ -226,6 +226,12 @@ public class ImageExtractionServiceTests
     [InlineData("image/webp", ".webp")]
     [InlineData("image/svg+xml", ".svg")]
     [InlineData("image/bmp", ".bmp")]
+    [InlineData("image/tiff", ".tiff")]
+    [InlineData("image/emf", ".emf")]
+    [InlineData("image/wmf", ".wmf")]
+    [InlineData("image/jp2", ".jp2")]
+    [InlineData("image/j2c", ".j2c")]
+    [InlineData("image/vnd.ms-photo", ".wdp")]
     [InlineData("image/unknown", ".bin")]
     public void GetExtensionFromMimeType_ReturnsCorrectExtension(string mimeType, string expectedExtension)
     {
