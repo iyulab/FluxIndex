@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.117.0] - 2026-12-24
 
 ### Added
 - **`FluxIndex.Storage.SQLite` and `FluxIndex.Storage.PostgreSQL` have a `net11.0` target that brings EF Core 11.** EF Core 11 exists for .NET 11 only, and the packages listed the EF Core 10 providers for every app. A .NET 11 app that used EF Core 11 itself got a mix of the two, and the SQLite store failed on first use with a `MissingMethodException`. Apps on .NET 10 keep EF Core 10. **Breaking for a `net11.0` app that stays on EF Core 10**: these packages now move it to 11. **Migration**: update the EF Core packages you reference to 11; a direct reference to `Microsoft.EntityFrameworkCore.Sqlite` 11 that worked around this can go.
@@ -22,6 +22,9 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 - **`VectorQuantizationMigrationService.MigrateAllAsync` ends.** It read the store through a search that returned the same chunks for every batch, so it never finished on a store with data. It now reads every document once, and `MigrateByDocumentIdsAsync` reads the documents it is given instead of the 1,000 chunks nearest an arbitrary vector. A store that cannot list its documents throws `NotSupportedException`; a store that failed used to look empty.
 - **`StoreWithQuantizedAsync` and `StoreBatchWithQuantizedAsync` replace a stored chunk** in the SQLite and PostgreSQL quantized stores, as `StoreAsync` does. A chunk already in the store failed on its key, which also failed every chunk of a migration.
 - **Two quantized vectors of different dimensions are refused** where their codes happened to have the same size.
+
+### Dependencies
+- Re-pinned sibling package(s) `FileFlux` 0.73.0 -> 0.74.0.
 
 ## [0.116.0] - 2026-12-23
 
