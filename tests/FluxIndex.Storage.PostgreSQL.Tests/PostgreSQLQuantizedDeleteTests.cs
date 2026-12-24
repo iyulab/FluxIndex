@@ -85,6 +85,21 @@ public sealed class PostgreSQLQuantizedDeleteTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MigrateAll_QuantizesEveryStoredChunkInPlace()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.StoreBatchAsync([Chunk("doc-a", "doc-a#0", 0), Chunk("doc-a", "doc-a#1", 1), Chunk("doc-b", "doc-b#0", 2)], ct);
+
+        var result = await new VectorQuantizationMigrationService(_store, _quantizer, NullLogger<VectorQuantizationMigrationService>.Instance)
+            .MigrateAllAsync(new MigrationOptions { BatchSize = 1 }, cancellationToken: ct);
+
+        result.SuccessCount.Should().Be(3);
+        result.FailureCount.Should().Be(0);
+        (await _store.CountAsync(ct)).Should().Be(3);
+        (await _store.GetQuantizedStatsAsync(ct)).QuantizedChunkCount.Should().Be(3);
+    }
+
+    [Fact]
     public async Task DeleteByDocumentIdAsync_NonUuidChunkIds_RemovesTheQuantizedEmbeddings()
     {
         var ct = TestContext.Current.CancellationToken;

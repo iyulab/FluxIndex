@@ -9,7 +9,7 @@ namespace FluxIndex.Core.Application.Interfaces;
 public interface IQuantizedVectorStore : IVectorStore
 {
     /// <summary>
-    /// Store a document chunk with both original and quantized embeddings.
+    /// Store a document chunk with both original and quantized embeddings, replacing a stored chunk of the same id.
     /// </summary>
     /// <param name="chunk">The document chunk to store</param>
     /// <param name="quantizedEmbedding">Pre-computed quantized embedding</param>
@@ -21,7 +21,7 @@ public interface IQuantizedVectorStore : IVectorStore
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Store multiple document chunks with quantized embeddings in batch.
+    /// Store multiple document chunks with quantized embeddings in batch, replacing stored chunks of the same ids.
     /// </summary>
     /// <param name="chunksWithQuantized">Chunks paired with their quantized embeddings</param>
     /// <param name="cancellationToken">Cancellation token</param>

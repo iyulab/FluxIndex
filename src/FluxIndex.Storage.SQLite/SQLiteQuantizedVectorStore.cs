@@ -495,12 +495,9 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         await EnsureInitializedAsync(cancellationToken);
 
-        var id = chunk.EnsureId();
-        var entity = CreateVectorEntity(chunk, id);
-        var quantizedEntity = CreateQuantizedEntity(id, quantizedEmbedding);
-
-        context.Vectors.Add(entity);
-        context.QuantizedVectors.Add(quantizedEntity);
+        var id = ResolveChunkId(chunk);
+        await UpsertRowAsync(context, chunk, id, cancellationToken);
+        context.QuantizedVectors.Add(CreateQuantizedEntity(id, quantizedEmbedding));
         await context.SaveChangesAsync(cancellationToken);
 
         return id;
@@ -518,10 +515,10 @@ public partial class SQLiteQuantizedVectorStore : IQuantizedVectorStore, IDispos
 
         foreach (var (chunk, quantized) in items)
         {
-            var id = chunk.EnsureId();
+            var id = ResolveChunkId(chunk);
             ids.Add(id);
 
-            context.Vectors.Add(CreateVectorEntity(chunk, id));
+            await UpsertRowAsync(context, chunk, id, cancellationToken);
             context.QuantizedVectors.Add(CreateQuantizedEntity(id, quantized));
         }
 

@@ -31,21 +31,24 @@ public partial class BinaryQuantizer : IVectorQuantizer
 
     public QuantizationType QuantizationType => QuantizationType.Binary;
 
-    public float CompressionRatio => 1.0f / 32.0f; // float32 → 1bit = 32배 압축
+    public float? CompressionRatio => 1.0f / 32.0f; // float32 → 1bit = 32배 압축
 
-    public int OriginalDimension => _options.Dimension;
+    // Trained thresholds are per dimension, so training fixes the length as a configured dimension does.
+    public int? OriginalDimension => _options.Dimension ?? _thresholds?.Length;
 
-    public int QuantizedSizeBytes => (_options.Dimension + 7) / 8; // 비트를 바이트로
+    public int? QuantizedSizeBytes => (OriginalDimension + 7) / 8; // 비트를 바이트로
 
     public bool IsTrained => _isTrained;
 
     public Task<QuantizedVector> QuantizeAsync(float[] vector, CancellationToken cancellationToken = default)
     {
-        if (vector == null || vector.Length != _options.Dimension)
-            throw new ArgumentException($"Vector must have dimension {_options.Dimension}");
+        if (vector == null || vector.Length == 0)
+            throw new ArgumentException("Vector cannot be null or empty", nameof(vector));
 
-        var numBytes = QuantizedSizeBytes;
-        var binaryData = new byte[numBytes];
+        if (OriginalDimension is { } dimension && vector.Length != dimension)
+            throw new ArgumentException($"Vector must have dimension {dimension}, got {vector.Length}", nameof(vector));
+
+        var binaryData = new byte[(vector.Length + 7) / 8];
 
         // 각 차원을 이진화
         for (int i = 0; i < vector.Length; i++)
@@ -107,8 +110,8 @@ public partial class BinaryQuantizer : IVectorQuantizer
 
     public float ComputeDistance(QuantizedVector a, QuantizedVector b)
     {
-        if (a.Data.Length != b.Data.Length)
-            throw new ArgumentException("Binary vectors must have the same size");
+        if (a.Data.Length != b.Data.Length || a.OriginalDimension != b.OriginalDimension)
+            throw new ArgumentException($"Binary vectors must have the same dimension: {a.OriginalDimension} and {b.OriginalDimension}");
 
         // 해밍 거리 계산 (XOR 후 1비트 수 카운트)
         var hammingDistance = ComputeHammingDistance(a.Data, b.Data);
@@ -131,24 +134,29 @@ public partial class BinaryQuantizer : IVectorQuantizer
         if (vectors.Count == 0)
         {
             LogBinaryQuantizer3(_logger);
-            _thresholds = new float[_options.Dimension];
+            _thresholds = null; // the default threshold is 0 for every dimension
             _isTrained = true;
             return Task.CompletedTask;
         }
 
         LogBinaryQuantizer2(_logger, vectors.Count);
 
-        // 각 차원의 중간값(median)을 임계값으로 사용
-        _thresholds = new float[_options.Dimension];
+        var dimension = _options.Dimension ?? vectors[0].Length;
+        if (vectors.Find(v => v.Length != dimension) is { } other)
+            throw new ArgumentException($"Training vectors must have dimension {dimension}, got {other.Length}", nameof(trainingVectors));
 
-        for (int d = 0; d < _options.Dimension; d++)
+        // 각 차원의 중간값(median)을 임계값으로 사용
+        var thresholds = new float[dimension];
+
+        for (int d = 0; d < dimension; d++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var values = vectors.Select(v => v[d]).OrderBy(x => x).ToList();
-            _thresholds[d] = values[values.Count / 2]; // 중간값
+            thresholds[d] = values[values.Count / 2]; // 중간값
         }
 
+        _thresholds = thresholds;
         _isTrained = true;
 
         LogBinaryQuantizer1(_logger);

@@ -44,7 +44,7 @@ public partial class ScalarQuantizer : IVectorQuantizer
         _ => QuantizationType.ScalarInt8
     };
 
-    public float CompressionRatio => QuantizationType switch
+    public float? CompressionRatio => QuantizationType switch
     {
         QuantizationType.ScalarInt8 => 0.25f,   // 4바이트 → 1바이트
         QuantizationType.ScalarUInt8 => 0.25f,
@@ -52,9 +52,9 @@ public partial class ScalarQuantizer : IVectorQuantizer
         _ => 0.25f
     };
 
-    public int OriginalDimension => _options.Dimension;
+    public int? OriginalDimension => _options.Dimension;
 
-    public int QuantizedSizeBytes => QuantizationType switch
+    public int? QuantizedSizeBytes => QuantizationType switch
     {
         QuantizationType.ScalarInt4 => (_options.Dimension + 1) / 2, // 2개의 값을 1바이트에
         _ => _options.Dimension
@@ -67,8 +67,8 @@ public partial class ScalarQuantizer : IVectorQuantizer
         if (vector == null || vector.Length == 0)
             throw new ArgumentException("Vector cannot be null or empty", nameof(vector));
 
-        if (vector.Length != _options.Dimension)
-            throw new ArgumentException($"Vector dimension mismatch: expected {_options.Dimension}, got {vector.Length}");
+        if (_options.Dimension is { } dimension && vector.Length != dimension)
+            throw new ArgumentException($"Vector dimension mismatch: expected {dimension}, got {vector.Length}");
 
         var result = QuantizationType switch
         {
@@ -116,8 +116,8 @@ public partial class ScalarQuantizer : IVectorQuantizer
         if (a.Type != b.Type)
             throw new ArgumentException("Quantization types must match");
 
-        if (a.Data.Length != b.Data.Length)
-            throw new ArgumentException("Quantized vector sizes must match");
+        if (a.Data.Length != b.Data.Length || a.OriginalDimension != b.OriginalDimension)
+            throw new ArgumentException($"Quantized vectors must have the same dimension: {a.OriginalDimension} and {b.OriginalDimension}");
 
         // 양자화된 상태에서 직접 거리 계산 (L2 거리의 근사)
         return a.Type switch
@@ -134,6 +134,9 @@ public partial class ScalarQuantizer : IVectorQuantizer
         ArgumentNullException.ThrowIfNull(quantized);
         if (vector == null || vector.Length == 0)
             throw new ArgumentException("Vector cannot be null or empty", nameof(vector));
+
+        if (quantized.OriginalDimension != vector.Length)
+            throw new ArgumentException($"Vector dimension mismatch: expected {quantized.OriginalDimension}, got {vector.Length}");
 
         // 역양자화 후 거리 계산 (정확도 우선)
         var dequantized = DequantizeAsync(quantized).GetAwaiter().GetResult();

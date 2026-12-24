@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using FluxIndex.Core.Constants;
 
 namespace FluxIndex.Core.Application.Interfaces;
 
@@ -66,19 +65,20 @@ public interface IVectorQuantizer
     QuantizationType QuantizationType { get; }
 
     /// <summary>
-    /// 압축률 (원본 대비 압축된 크기 비율, 0~1)
+    /// 압축률 (원본 대비 압축된 크기 비율, 0~1). <c>null</c> while it depends on a dimension that is not known yet.
     /// </summary>
-    float CompressionRatio { get; }
+    float? CompressionRatio { get; }
 
     /// <summary>
-    /// 원본 벡터 차원
+    /// The one vector length this quantizer accepts: the configured dimension, or the one it was trained on.
+    /// <c>null</c> when neither fixes it, and vectors of any length are quantized.
     /// </summary>
-    int OriginalDimension { get; }
+    int? OriginalDimension { get; }
 
     /// <summary>
-    /// 양자화된 벡터의 바이트 크기
+    /// 양자화된 벡터의 바이트 크기. <c>null</c> while <see cref="OriginalDimension"/> is.
     /// </summary>
-    int QuantizedSizeBytes { get; }
+    int? QuantizedSizeBytes { get; }
 
     /// <summary>
     /// 학습 완료 여부
@@ -215,14 +215,18 @@ public class QuantizationOptions
     public QuantizationType Type { get; set; } = QuantizationType.ScalarInt8;
 
     /// <summary>
-    /// 벡터 차원
+    /// The one vector length to accept; a vector of any other length is refused. <c>null</c> (the default) takes the length
+    /// of the vectors it is given: scalar and binary quantization measure each vector on its own, and product quantization
+    /// takes the length of its training vectors.
     /// </summary>
-    public int Dimension { get; set; } = EmbeddingDefaults.DefaultVectorDimension;
+    public int? Dimension { get; set; }
 
     /// <summary>
-    /// Product Quantization 서브벡터 수 (PQ 사용 시)
+    /// Number of parts product quantization cuts a vector into, one byte each; it must divide the dimension.
+    /// <c>null</c> (the default) gives every part 8 dimensions, or the largest size below 8 that divides the dimension:
+    /// 128 parts for 1024 dimensions.
     /// </summary>
-    public int NumSubvectors { get; set; } = 8;
+    public int? NumSubvectors { get; set; }
 
     /// <summary>
     /// Product Quantization 코드북 크기 (PQ 사용 시)

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Models;
 using FluxIndex.Core.Domain.Entities;
@@ -52,18 +53,11 @@ public partial class VectorQuantizationMigrationService
         }
 
         // 배치 단위로 마이그레이션
-        var offset = 0;
         var totalProcessed = 0;
         var batchNumber = 0;
 
-        while (true)
+        await foreach (var chunks in ReadBatchesAsync(options.BatchSize, cancellationToken))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var chunks = await GetChunkBatchAsync(offset, options.BatchSize, cancellationToken);
-
-            if (!chunks.Any())
-                break;
-
             batchNumber++;
             var batchResult = await ProcessBatchAsync(chunks, options, cancellationToken);
 
@@ -73,8 +67,7 @@ public partial class VectorQuantizationMigrationService
             result.TotalBytesOriginal += batchResult.TotalBytesOriginal;
             result.TotalBytesQuantized += batchResult.TotalBytesQuantized;
 
-            totalProcessed += chunks.Count();
-            offset += options.BatchSize;
+            totalProcessed += chunks.Count;
 
             progress?.Report(new MigrationProgress
             {
@@ -85,8 +78,7 @@ public partial class VectorQuantizationMigrationService
                 SkippedCount = result.SkippedCount
             });
 
-            var chunkCount = chunks.Count();
-            LogVectorQuantizationMigration8(_logger, batchNumber, chunkCount, batchResult.SuccessCount, batchResult.FailureCount, batchResult.SkippedCount);
+            LogVectorQuantizationMigration8(_logger, batchNumber, chunks.Count, batchResult.SuccessCount, batchResult.FailureCount, batchResult.SkippedCount);
 
             // 배치 간 지연
             if (options.BatchDelayMs > 0)
@@ -133,9 +125,9 @@ public partial class VectorQuantizationMigrationService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var chunks = await GetChunksByDocumentIdAsync(documentId, cancellationToken);
+            var chunks = (await _vectorStore.GetByDocumentIdAsync(documentId, cancellationToken)).ToList();
 
-            if (chunks.Any())
+            if (chunks.Count > 0)
             {
                 var batchResult = await ProcessBatchAsync(chunks, options, cancellationToken);
                 result.SuccessCount += batchResult.SuccessCount;
@@ -218,60 +210,43 @@ public partial class VectorQuantizationMigrationService
     private async Task<List<float[]>> CollectTrainingVectorsAsync(int sampleSize, CancellationToken cancellationToken)
     {
         var trainingVectors = new List<float[]>();
-        var chunks = await GetChunkBatchAsync(0, sampleSize, cancellationToken);
 
-        foreach (var chunk in chunks)
+        await foreach (var chunks in ReadBatchesAsync(sampleSize, cancellationToken))
         {
-            if (chunk.Embedding != null)
-            {
-                trainingVectors.Add(chunk.Embedding);
-            }
+            trainingVectors.AddRange(chunks.Select(c => c.Embedding).OfType<float[]>().Take(sampleSize - trainingVectors.Count));
+            if (trainingVectors.Count >= sampleSize)
+                break;
         }
 
         return trainingVectors;
     }
 
-    private async Task<IEnumerable<DocumentChunk>> GetChunkBatchAsync(
-        int offset, int limit, CancellationToken cancellationToken)
+    /// <summary>
+    /// Every chunk of the store, document by document, so each is read once and the walk ends. The ids are listed before
+    /// the first chunk is handed out: the migration writes to the store it reads.
+    /// </summary>
+    private async IAsyncEnumerable<List<DocumentChunk>> ReadBatchesAsync(
+        int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        // VectorStore가 GetAllAsync 또는 유사 메서드를 지원하는 경우 사용
-        // 현재 인터페이스에 없으므로 빈 쿼리로 검색
-        // 실제 구현에서는 페이징을 지원하는 메서드가 필요할 수 있음
-        try
+        var documentIds = new List<string>();
+        await foreach (var documentId in _vectorStore.GetDocumentIdsAsync(cancellationToken))
+            documentIds.Add(documentId);
+
+        var batch = new List<DocumentChunk>();
+        foreach (var documentId in documentIds)
         {
-            // 임의의 벡터로 넓은 범위 검색 (실제 구현에서는 스토어별로 최적화 필요)
-            var dummyVector = new float[_quantizer.OriginalDimension];
-            Array.Fill(dummyVector, 0.01f);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            return await _vectorStore.SearchAsync(
-                dummyVector,
-                limit,
-                minScore: 0.0f,
-                filters: null,
-                cancellationToken);
+            batch.AddRange(await _vectorStore.GetByDocumentIdAsync(documentId, cancellationToken));
+            if (batch.Count < batchSize)
+                continue;
+
+            yield return batch;
+            batch = [];
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            return Enumerable.Empty<DocumentChunk>();
-        }
-    }
 
-    private async Task<IEnumerable<DocumentChunk>> GetChunksByDocumentIdAsync(
-        string documentId, CancellationToken cancellationToken)
-    {
-        // DocumentId로 필터링된 검색
-        // 실제 구현에서는 메타데이터 필터링을 지원하는 검색 메서드 필요
-        var dummyVector = new float[_quantizer.OriginalDimension];
-        Array.Fill(dummyVector, 0.01f);
-
-        var allChunks = await _vectorStore.SearchAsync(
-            dummyVector,
-            1000,
-            minScore: 0.0f,
-            filters: null,
-            cancellationToken);
-
-        return allChunks.Where(c => c.DocumentId == documentId);
+        if (batch.Count > 0)
+            yield return batch;
     }
 
     private async Task<BatchMigrationResult> ProcessBatchAsync(
@@ -360,7 +335,7 @@ public partial class VectorQuantizationMigrationService
 public partial class MigrationOptions
 {
     /// <summary>
-    /// 배치 크기 (한 번에 처리할 벡터 수)
+    /// 배치 크기 (한 번에 처리할 벡터 수). A batch ends with the document that reaches it, so it can be larger.
     /// </summary>
     public int BatchSize { get; set; } = 100;
 

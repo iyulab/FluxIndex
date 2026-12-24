@@ -16,7 +16,11 @@ public partial class ProductQuantizer : IVectorQuantizer
     private readonly ILogger<ProductQuantizer> _logger;
 
     // 코드북: [서브벡터 인덱스][코드워드 인덱스][차원 값들]
-    private float[][][] _codebooks;
+    private float[][][] _codebooks = [];
+
+    // The layout: fixed by the options when they name a dimension, otherwise by the training vectors. 0 = not fixed yet.
+    private int _dimension;
+    private int _numSubvectors;
     private int _subvectorDimension;
     private bool _isTrained;
 
@@ -31,17 +35,15 @@ public partial class ProductQuantizer : IVectorQuantizer
 
         ValidateOptions();
 
-        _subvectorDimension = _options.Dimension / _options.NumSubvectors;
-        _codebooks = new float[_options.NumSubvectors][][];
-        _isTrained = false;
+        if (_options.Dimension is { } dimension)
+            SetLayout(dimension);
     }
 
     private void ValidateOptions()
     {
-        if (_options.Dimension % _options.NumSubvectors != 0)
+        if (_options.NumSubvectors is <= 0)
         {
-            throw new ArgumentException(
-                $"Dimension ({_options.Dimension}) must be divisible by NumSubvectors ({_options.NumSubvectors})");
+            throw new ArgumentException($"NumSubvectors ({_options.NumSubvectors}) must be positive");
         }
 
         if (_options.CodebookSize > 256)
@@ -51,23 +53,37 @@ public partial class ProductQuantizer : IVectorQuantizer
         }
     }
 
-    public QuantizationType QuantizationType => QuantizationType.ProductQuantization;
-
-    public float CompressionRatio
+    private void SetLayout(int dimension)
     {
-        get
+        var numSubvectors = _options.NumSubvectors ?? DefaultNumSubvectors(dimension);
+        if (dimension % numSubvectors != 0)
         {
-            // 원본: Dimension * 4 bytes (float32)
-            // PQ: NumSubvectors bytes (각 서브벡터당 1바이트 코드)
-            var originalSize = _options.Dimension * sizeof(float);
-            var compressedSize = _options.NumSubvectors;
-            return (float)compressedSize / originalSize;
+            throw new ArgumentException(
+                $"Dimension ({dimension}) must be divisible by NumSubvectors ({numSubvectors})");
         }
+
+        _dimension = dimension;
+        _numSubvectors = numSubvectors;
+        _subvectorDimension = dimension / numSubvectors;
     }
 
-    public int OriginalDimension => _options.Dimension;
+    /// <summary>One subvector per 8 dimensions, or per the largest size below 8 that divides the dimension.</summary>
+    private static int DefaultNumSubvectors(int dimension)
+    {
+        var size = 8;
+        while (dimension % size != 0)
+            size--;
+        return dimension / size;
+    }
 
-    public int QuantizedSizeBytes => _options.NumSubvectors;
+    public QuantizationType QuantizationType => QuantizationType.ProductQuantization;
+
+    // 원본: Dimension * 4 bytes (float32), PQ: NumSubvectors bytes (각 서브벡터당 1바이트 코드)
+    public float? CompressionRatio => _dimension == 0 ? null : (float)_numSubvectors / (_dimension * sizeof(float));
+
+    public int? OriginalDimension => _dimension == 0 ? null : _dimension;
+
+    public int? QuantizedSizeBytes => _dimension == 0 ? null : _numSubvectors;
 
     public bool IsTrained => _isTrained;
 
@@ -76,13 +92,13 @@ public partial class ProductQuantizer : IVectorQuantizer
         if (!_isTrained)
             throw new InvalidOperationException("Product quantizer must be trained before use");
 
-        if (vector == null || vector.Length != _options.Dimension)
-            throw new ArgumentException($"Vector must have dimension {_options.Dimension}");
+        if (vector == null || vector.Length != _dimension)
+            throw new ArgumentException($"Vector must have dimension {_dimension}, got {vector?.Length ?? 0}", nameof(vector));
 
-        var codes = new byte[_options.NumSubvectors];
+        var codes = new byte[_numSubvectors];
 
         // 각 서브벡터에 대해 가장 가까운 코드워드 찾기
-        for (int m = 0; m < _options.NumSubvectors; m++)
+        for (int m = 0; m < _numSubvectors; m++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -94,10 +110,10 @@ public partial class ProductQuantizer : IVectorQuantizer
         {
             Data = codes,
             Type = QuantizationType.ProductQuantization,
-            OriginalDimension = _options.Dimension,
+            OriginalDimension = _dimension,
             Metadata = new QuantizationMetadata
             {
-                NumSubvectors = _options.NumSubvectors,
+                NumSubvectors = _numSubvectors,
                 CodebookSize = _options.CodebookSize
             }
         };
@@ -125,9 +141,9 @@ public partial class ProductQuantizer : IVectorQuantizer
 
         ArgumentNullException.ThrowIfNull(quantizedVector);
 
-        var result = new float[_options.Dimension];
+        var result = new float[_dimension];
 
-        for (int m = 0; m < _options.NumSubvectors; m++)
+        for (int m = 0; m < _numSubvectors; m++)
         {
             var codeIndex = quantizedVector.Data[m];
             var codeword = _codebooks[m][codeIndex];
@@ -150,7 +166,7 @@ public partial class ProductQuantizer : IVectorQuantizer
         // Asymmetric Distance Computation (ADC) 사용
         float sumSq = 0;
 
-        for (int m = 0; m < _options.NumSubvectors; m++)
+        for (int m = 0; m < _numSubvectors; m++)
         {
             var codeA = a.Data[m];
             var codeB = b.Data[m];
@@ -175,7 +191,7 @@ public partial class ProductQuantizer : IVectorQuantizer
 
         // 테이블 룩업으로 거리 계산
         float sumSq = 0;
-        for (int m = 0; m < _options.NumSubvectors; m++)
+        for (int m = 0; m < _numSubvectors; m++)
         {
             var code = quantized.Data[m];
             sumSq += distanceTable[m][code];
@@ -193,9 +209,9 @@ public partial class ProductQuantizer : IVectorQuantizer
         if (!_isTrained)
             throw new InvalidOperationException("Product quantizer must be trained before use");
 
-        var table = new float[_options.NumSubvectors][];
+        var table = new float[_numSubvectors][];
 
-        for (int m = 0; m < _options.NumSubvectors; m++)
+        for (int m = 0; m < _numSubvectors; m++)
         {
             table[m] = new float[_options.CodebookSize];
             var querySubvector = ExtractSubvector(queryVector, m);
@@ -227,6 +243,16 @@ public partial class ProductQuantizer : IVectorQuantizer
     {
         var vectors = trainingVectors.ToList();
 
+        var dimension = _options.Dimension ?? (vectors.Count > 0
+            ? vectors[0].Length
+            : throw new ArgumentException("Training vectors are needed when no dimension is set", nameof(trainingVectors)));
+        if (vectors.Find(v => v.Length != dimension) is { } other)
+            throw new ArgumentException($"Training vectors must have dimension {dimension}, got {other.Length}", nameof(trainingVectors));
+
+        _isTrained = false;
+        SetLayout(dimension);
+        _codebooks = new float[_numSubvectors][][];
+
         if (vectors.Count < _options.CodebookSize)
         {
             if (_logger.IsEnabled(LogLevel.Warning))
@@ -234,15 +260,15 @@ public partial class ProductQuantizer : IVectorQuantizer
         }
 
         if (_logger.IsEnabled(LogLevel.Warning))
-            LogProductQuantizer3(_logger, vectors.Count, _options.NumSubvectors, _options.CodebookSize);
+            LogProductQuantizer3(_logger, vectors.Count, _numSubvectors, _options.CodebookSize);
 
         // 각 서브벡터 공간에 대해 K-Means 클러스터링
-        for (int m = 0; m < _options.NumSubvectors; m++)
+        for (int m = 0; m < _numSubvectors; m++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             if (_logger.IsEnabled(LogLevel.Warning))
-                LogProductQuantizer2(_logger, m + 1, _options.NumSubvectors);
+                LogProductQuantizer2(_logger, m + 1, _numSubvectors);
 
             // 서브벡터 추출
             var subvectors = vectors

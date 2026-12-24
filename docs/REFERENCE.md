@@ -381,9 +381,9 @@ Memory optimization through vector compression.
 | **Scalar Int8** | 4x | 0.990 | 1.000 | General search |
 | **Scalar Int4** | 8x | 0.831 | 0.993 | Balance, with two-stage search |
 | **Binary** | 32x | 0.681 | 0.938 | Candidates for two-stage search |
-| **Product (PQ)**, 128 subvectors | 32x | 0.724 | 0.958 | Memory constrained, with two-stage search |
+| **Product (PQ)**, 128 subvectors (the default at 1024 dimensions) | 32x | 0.724 | 0.958 | Memory constrained, with two-stage search |
 | **Product (PQ)**, 64 subvectors | 64x | 0.595 | 0.840 | |
-| **Product (PQ)**, 8 subvectors (the default) | 512x | 0.238 | 0.440 | Too coarse at this dimension: set `numSubvectors` |
+| **Product (PQ)**, 8 subvectors | 512x | 0.238 | 0.440 | Too coarse at this dimension |
 
 Measured 2026-12-23 with 0.115.0: the 43,293 passages of the MIRACL Korean hard-negatives corpus embedded with BAAI/bge-m3
 (1024 dimensions, unit length), 200 of them as queries, against the exact cosine top 10. Product quantizers were trained on 5,000
@@ -397,19 +397,22 @@ embeddings of a model that does not.
 using FluxIndex.Core.Application.Services;
 
 // Scalar quantization (recommended start)
-services.AddScalarQuantization(dimension: 1536);
+services.AddScalarQuantization();
 
 // Binary (maximum compression)
-services.AddBinaryQuantization(dimension: 1536);
+services.AddBinaryQuantization();
 
-// Product quantization
+// Product quantization: train it before use (IVectorQuantizer.TrainAsync, or the migration below)
 services.AddProductQuantization(
-    dimension: 1536,
-    numSubvectors: 128,   // must divide the dimension; one byte per subvector
+    numSubvectors: 128,   // must divide the dimension; one byte per subvector. Default: one per 8 dimensions
     codebookSize: 256);
 
 services.AddQuantizedVectorStoreDecorator(autoQuantize: true);
 ```
+
+No dimension is needed: scalar and binary quantization take the length of each vector, product quantization that of its
+training vectors. Pass `dimension` to refuse every other length. A trained product quantizer lives in memory: train it again
+after a restart, and quantize the stored chunks again with it.
 
 ### Two-Stage Search
 
@@ -438,6 +441,10 @@ var result = await migrationService.MigrateAllAsync(
     progress: new Progress<MigrationProgress>(p =>
         Console.WriteLine($"Progress: {p.ProcessedCount}")));
 ```
+
+It reads the store document by document, trains a product quantizer on the first `TrainingSampleSize` chunks, and writes the
+quantized copies to an `IQuantizedVectorStore`. The store must implement `GetDocumentIdsAsync`, which every store of this
+library does; another throws `NotSupportedException`.
 
 ---
 

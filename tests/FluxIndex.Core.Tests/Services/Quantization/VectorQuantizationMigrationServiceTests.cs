@@ -26,7 +26,6 @@ public class VectorQuantizationMigrationServiceTests
         _loggerMock = Substitute.For<ILogger<VectorQuantizationMigrationService>>();
 
         // 기본 설정
-        _quantizerMock.OriginalDimension.Returns(128);
         _quantizerMock.QuantizationType.Returns(QuantizationType.ScalarInt8);
     }
 
@@ -36,6 +35,14 @@ public class VectorQuantizationMigrationServiceTests
             _vectorStoreMock,
             _quantizerMock,
             _loggerMock);
+    }
+
+    private void StoreHolds(IReadOnlyList<DocumentChunk> chunks)
+    {
+        _vectorStoreMock.GetDocumentIdsAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => chunks.Select(c => c.DocumentId).Distinct().ToAsyncEnumerable());
+        _vectorStoreMock.GetByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => chunks.Where(c => c.DocumentId == call.ArgAt<string>(0)));
     }
 
     #region Constructor Tests
@@ -185,12 +192,7 @@ public class VectorQuantizationMigrationServiceTests
         // Arrange
         var service = CreateService();
 
-        _vectorStoreMock.SearchAsync(
-                Arg.Any<float[]>(),
-                Arg.Any<int>(),
-                Arg.Any<float>(),
-                Arg.Any<Dictionary<string, object>?>(),
-                Arg.Any<CancellationToken>()).Returns(Enumerable.Empty<DocumentChunk>());
+        StoreHolds([]);
 
         // Act
         var result = await service.MigrateAllAsync(cancellationToken: TestContext.Current.CancellationToken);
@@ -208,18 +210,8 @@ public class VectorQuantizationMigrationServiceTests
         var service = CreateService();
         var chunks = CreateTestChunks(5, 128);
         var quantizedVector = CreateQuantizedVector(128);
-        var callCount = 0;
 
-        _vectorStoreMock.SearchAsync(
-                Arg.Any<float[]>(),
-                Arg.Any<int>(),
-                Arg.Any<float>(),
-                Arg.Any<Dictionary<string, object>?>(),
-                Arg.Any<CancellationToken>()).Returns(callInfo => {
-                callCount++;
-                // 첫 번째 호출에만 청크 반환
-                return callCount == 1 ? chunks : Enumerable.Empty<DocumentChunk>();
-            });
+        StoreHolds(chunks);
 
         _quantizerMock.QuantizeAsync(Arg.Any<float[]>(), Arg.Any<CancellationToken>()).Returns(quantizedVector);
 
@@ -243,17 +235,8 @@ public class VectorQuantizationMigrationServiceTests
             new DocumentChunk { Id = "1", DocumentId = "doc1", Content = "Test", Embedding = null },
             new DocumentChunk { Id = "2", DocumentId = "doc1", Content = "Test", Embedding = null }
         };
-        var callCount = 0;
 
-        _vectorStoreMock.SearchAsync(
-                Arg.Any<float[]>(),
-                Arg.Any<int>(),
-                Arg.Any<float>(),
-                Arg.Any<Dictionary<string, object>?>(),
-                Arg.Any<CancellationToken>()).Returns(callInfo => {
-                callCount++;
-                return callCount == 1 ? chunks : Enumerable.Empty<DocumentChunk>();
-            });
+        StoreHolds(chunks);
 
         // Act
         var result = await service.MigrateAllAsync(cancellationToken: TestContext.Current.CancellationToken);
@@ -274,17 +257,8 @@ public class VectorQuantizationMigrationServiceTests
         var quantizedVector = CreateQuantizedVector(128);
         var progressReports = new List<MigrationProgress>();
         var progress = new SynchronousProgress<MigrationProgress>(p => progressReports.Add(p));
-        var callCount = 0;
 
-        _vectorStoreMock.SearchAsync(
-                Arg.Any<float[]>(),
-                Arg.Any<int>(),
-                Arg.Any<float>(),
-                Arg.Any<Dictionary<string, object>?>(),
-                Arg.Any<CancellationToken>()).Returns(callInfo => {
-                callCount++;
-                return callCount == 1 ? chunks : Enumerable.Empty<DocumentChunk>();
-            });
+        StoreHolds(chunks);
 
         _quantizerMock.QuantizeAsync(Arg.Any<float[]>(), Arg.Any<CancellationToken>()).Returns(quantizedVector);
 
@@ -305,17 +279,8 @@ public class VectorQuantizationMigrationServiceTests
         var chunks = CreateTestChunks(3, 128);
         var quantizedVector = CreateQuantizedVector(128);
         var failedOnSecond = false;
-        var callCount = 0;
 
-        _vectorStoreMock.SearchAsync(
-                Arg.Any<float[]>(),
-                Arg.Any<int>(),
-                Arg.Any<float>(),
-                Arg.Any<Dictionary<string, object>?>(),
-                Arg.Any<CancellationToken>()).Returns(callInfo => {
-                callCount++;
-                return callCount == 1 ? chunks : Enumerable.Empty<DocumentChunk>();
-            });
+        StoreHolds(chunks);
 
         _quantizerMock.QuantizeAsync(Arg.Any<float[]>(), Arg.Any<CancellationToken>()).Returns(callInfo => {
                 if (!failedOnSecond)
@@ -351,17 +316,8 @@ public class VectorQuantizationMigrationServiceTests
             Data = quantizedData,
             OriginalDimension = dimension
         };
-        var callCount = 0;
 
-        _vectorStoreMock.SearchAsync(
-                Arg.Any<float[]>(),
-                Arg.Any<int>(),
-                Arg.Any<float>(),
-                Arg.Any<Dictionary<string, object>?>(),
-                Arg.Any<CancellationToken>()).Returns(callInfo => {
-                callCount++;
-                return callCount == 1 ? chunks : Enumerable.Empty<DocumentChunk>();
-            });
+        StoreHolds(chunks);
 
         _quantizerMock.QuantizeAsync(Arg.Any<float[]>(), Arg.Any<CancellationToken>()).Returns(quantizedVector);
 
@@ -375,6 +331,32 @@ public class VectorQuantizationMigrationServiceTests
         Assert.Equal(expectedOriginal, result.TotalBytesOriginal);
         Assert.Equal(expectedQuantized, result.TotalBytesQuantized);
         Assert.Equal(0.25, result.CompressionRatio, 2);
+    }
+
+    [Fact]
+    public async Task MigrateAllAsync_ReadsEachChunkOnceAcrossBatches()
+    {
+        var service = CreateService();
+        StoreHolds(CreateTestChunks(7, 16));
+        _quantizerMock.QuantizeAsync(Arg.Any<float[]>(), Arg.Any<CancellationToken>()).Returns(CreateQuantizedVector(16));
+        var batches = new List<MigrationProgress>();
+
+        var result = await service.MigrateAllAsync(
+            new MigrationOptions { BatchSize = 3 },
+            new SynchronousProgress<MigrationProgress>(batches.Add),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(7, result.SuccessCount);
+        Assert.Equal([3, 6, 7], batches.Select(b => b.ProcessedCount));
+    }
+
+    [Fact]
+    public async Task MigrateAllAsync_StoreThatCannotListItsDocuments_Throws()
+    {
+        _vectorStoreMock.GetDocumentIdsAsync(Arg.Any<CancellationToken>()).Returns(_ => throw new NotSupportedException());
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            CreateService().MigrateAllAsync(cancellationToken: TestContext.Current.CancellationToken));
     }
 
     #endregion
@@ -412,12 +394,7 @@ public class VectorQuantizationMigrationServiceTests
 
         var quantizedVector = CreateQuantizedVector(dimension);
 
-        _vectorStoreMock.SearchAsync(
-                Arg.Any<float[]>(),
-                Arg.Any<int>(),
-                Arg.Any<float>(),
-                Arg.Any<Dictionary<string, object>?>(),
-                Arg.Any<CancellationToken>()).Returns(allChunks);
+        StoreHolds(allChunks);
 
         _quantizerMock.QuantizeAsync(Arg.Any<float[]>(), Arg.Any<CancellationToken>()).Returns(quantizedVector);
 
@@ -442,17 +419,8 @@ public class VectorQuantizationMigrationServiceTests
         var quantizedVector = CreateQuantizedVector(128);
         var cts = new CancellationTokenSource();
         var quantizeCallCount = 0;
-        var callCount = 0;
 
-        _vectorStoreMock.SearchAsync(
-                Arg.Any<float[]>(),
-                Arg.Any<int>(),
-                Arg.Any<float>(),
-                Arg.Any<Dictionary<string, object>?>(),
-                Arg.Any<CancellationToken>()).Returns(callInfo => {
-                callCount++;
-                return callCount == 1 ? chunks : Enumerable.Empty<DocumentChunk>();
-            });
+        StoreHolds(chunks);
 
         _quantizerMock.QuantizeAsync(Arg.Any<float[]>(), Arg.Any<CancellationToken>()).Returns(callInfo => {
                 quantizeCallCount++;

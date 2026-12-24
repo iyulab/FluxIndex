@@ -193,7 +193,7 @@ public static class MetadataAugmentationServiceExtensions
     /// </summary>
     public static IServiceCollection AddScalarQuantization(
         this IServiceCollection services,
-        int dimension = EmbeddingDefaults.DefaultVectorDimension,
+        int? dimension = null,
         QuantizationType type = QuantizationType.ScalarInt8)
     {
         return services.AddVectorQuantization(options =>
@@ -208,8 +208,8 @@ public static class MetadataAugmentationServiceExtensions
     /// </summary>
     public static IServiceCollection AddProductQuantization(
         this IServiceCollection services,
-        int dimension = EmbeddingDefaults.DefaultVectorDimension,
-        int numSubvectors = 8,
+        int? dimension = null,
+        int? numSubvectors = null,
         int codebookSize = 256)
     {
         return services.AddVectorQuantization(options =>
@@ -226,7 +226,7 @@ public static class MetadataAugmentationServiceExtensions
     /// </summary>
     public static IServiceCollection AddBinaryQuantization(
         this IServiceCollection services,
-        int dimension = EmbeddingDefaults.DefaultVectorDimension)
+        int? dimension = null)
     {
         return services.AddVectorQuantization(options =>
         {

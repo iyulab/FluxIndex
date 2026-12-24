@@ -466,19 +466,7 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var chunkId = ResolveChunkId(chunk);
         var id = ChunkStorageId.ToStorageGuid(chunkId);
-        var entity = new QuantizedVectorEntity
-        {
-            Id = id,
-            DocumentId = chunk.DocumentId,
-            ChunkIndex = chunk.ChunkIndex,
-            TotalChunks = chunk.TotalChunks,
-            Content = chunk.Content,
-            Embedding = chunk.Embedding != null ? new Vector(chunk.Embedding) : new Vector(Array.Empty<float>()),
-            TokenCount = chunk.TokenCount,
-            Metadata = WithOriginalId(MetadataHelper.ForStorage(chunk), chunkId)
-        };
-
-        context.Vectors.Add(entity);
+        await UpsertRowAsync(context, chunk, chunkId, id, cancellationToken);
         context.QuantizedVectors.Add(CreateQuantizedEntity(chunkId, quantizedEmbedding));
         await context.SaveChangesAsync(cancellationToken);
 
@@ -499,19 +487,7 @@ public partial class PostgreSQLQuantizedVectorStore : IQuantizedVectorStore
             var id = ChunkStorageId.ToStorageGuid(chunkId);
             ids.Add(chunkId);
 
-            var entity = new QuantizedVectorEntity
-            {
-                Id = id,
-                DocumentId = chunk.DocumentId,
-                ChunkIndex = chunk.ChunkIndex,
-                TotalChunks = chunk.TotalChunks,
-                Content = chunk.Content,
-                Embedding = chunk.Embedding != null ? new Vector(chunk.Embedding) : new Vector(Array.Empty<float>()),
-                TokenCount = chunk.TokenCount,
-                Metadata = WithOriginalId(MetadataHelper.ForStorage(chunk), chunkId)
-            };
-
-            context.Vectors.Add(entity);
+            await UpsertRowAsync(context, chunk, chunkId, id, cancellationToken);
             context.QuantizedVectors.Add(CreateQuantizedEntity(chunkId, quantized));
         }
 

@@ -447,4 +447,21 @@ public class BinaryQuantizerTests
     }
 
     #endregion
+
+    [Fact]
+    public async Task WithoutADimension_TakesAnyLengthUntilTrained()
+    {
+        var quantizer = new BinaryQuantizer(
+            Microsoft.Extensions.Options.Options.Create(new QuantizationOptions { Type = QuantizationType.Binary }), _loggerMock);
+
+        var seven = await quantizer.QuantizeAsync(new float[7], TestContext.Current.CancellationToken);
+        var eight = await quantizer.QuantizeAsync(new float[8], TestContext.Current.CancellationToken);
+        Assert.Null(quantizer.OriginalDimension);
+        Assert.Throws<ArgumentException>(() => quantizer.ComputeDistance(seven, eight));
+
+        await quantizer.TrainAsync([new float[8], new float[8]], TestContext.Current.CancellationToken);
+
+        Assert.Equal(8, quantizer.OriginalDimension);
+        await Assert.ThrowsAsync<ArgumentException>(() => quantizer.QuantizeAsync(new float[7], TestContext.Current.CancellationToken));
+    }
 }

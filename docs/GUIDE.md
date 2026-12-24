@@ -753,7 +753,7 @@ var context = FluxIndexContext.CreateBuilder()
 using FluxIndex.Core.Application.Services;
 
 // 4x compression with Int8 quantization
-services.AddScalarQuantization(dimension: 1536);
+services.AddScalarQuantization();
 services.AddQuantizedVectorStoreDecorator(autoQuantize: true);
 ```
 

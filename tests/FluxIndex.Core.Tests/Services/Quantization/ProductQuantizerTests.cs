@@ -317,7 +317,7 @@ public class ProductQuantizerTests
         var quantizer = CreateQuantizer(dimension, numSubvectors);
 
         // Act
-        var ratio = quantizer.CompressionRatio;
+        var ratio = quantizer.CompressionRatio!.Value;
 
         // Assert
         Assert.Equal(expectedRatio, ratio, 5);
@@ -403,4 +403,49 @@ public class ProductQuantizerTests
     }
 
     #endregion
+
+    [Theory]
+    [InlineData(1024, 128)]
+    [InlineData(384, 48)]
+    [InlineData(100, 20)] // 8 does not divide 100; 5 is the largest size below it that does
+    [InlineData(7, 1)]
+    public void WithoutSubvectors_EachPartHasUpToEightDimensions(int dimension, int expectedSubvectors)
+    {
+        var quantizer = Unconfigured(o => o.Dimension = dimension);
+
+        Assert.Equal(expectedSubvectors, quantizer.QuantizedSizeBytes);
+    }
+
+    [Fact]
+    public async Task WithoutADimension_TrainingFixesIt()
+    {
+        var quantizer = Unconfigured(o => o.CodebookSize = 8);
+        Assert.Null(quantizer.OriginalDimension);
+        Assert.Null(quantizer.CompressionRatio);
+        await Assert.ThrowsAsync<ArgumentException>(() => quantizer.TrainAsync([], TestContext.Current.CancellationToken));
+
+        await quantizer.TrainAsync(GenerateTrainingVectors(20, 24), TestContext.Current.CancellationToken);
+        var quantized = await quantizer.QuantizeAsync(new float[24], TestContext.Current.CancellationToken);
+
+        Assert.Equal(24, quantizer.OriginalDimension);
+        Assert.Equal(3, quantized.Data.Length);
+        await Assert.ThrowsAsync<ArgumentException>(() => quantizer.QuantizeAsync(new float[16], TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task TrainAsync_WithAVectorOfAnotherLength_Throws()
+    {
+        var quantizer = CreateQuantizer(dimension: 16, numSubvectors: 4, codebookSize: 8);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            quantizer.TrainAsync([.. GenerateTrainingVectors(20, 16), new float[24]], TestContext.Current.CancellationToken));
+        Assert.False(quantizer.IsTrained);
+    }
+
+    private ProductQuantizer Unconfigured(Action<QuantizationOptions> configure)
+    {
+        var options = new QuantizationOptions { Type = QuantizationType.ProductQuantization, KMeansIterations = 2 };
+        configure(options);
+        return new ProductQuantizer(Microsoft.Extensions.Options.Options.Create(options), _loggerMock);
+    }
 }

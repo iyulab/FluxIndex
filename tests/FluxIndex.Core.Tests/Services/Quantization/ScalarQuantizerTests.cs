@@ -332,4 +332,21 @@ public class ScalarQuantizerTests
     }
 
     #endregion
+
+    [Fact]
+    public async Task WithoutADimension_QuantizesAnyLength_AndRefusesToCompareTwoLengths()
+    {
+        var quantizer = new ScalarQuantizer(
+            Microsoft.Extensions.Options.Options.Create(new QuantizationOptions { Type = QuantizationType.ScalarInt4 }), _loggerMock);
+
+        // 7 and 8 values of 4 bits both take 4 bytes: only the recorded dimension tells them apart.
+        var seven = await quantizer.QuantizeAsync(new float[7], TestContext.Current.CancellationToken);
+        var eight = await quantizer.QuantizeAsync(new float[8], TestContext.Current.CancellationToken);
+
+        Assert.Null(quantizer.OriginalDimension);
+        Assert.Null(quantizer.QuantizedSizeBytes);
+        Assert.Equal(seven.Data.Length, eight.Data.Length);
+        Assert.Throws<ArgumentException>(() => quantizer.ComputeDistance(seven, eight));
+        Assert.Throws<ArgumentException>(() => quantizer.ComputeDistanceToVector(seven, new float[8]));
+    }
 }
