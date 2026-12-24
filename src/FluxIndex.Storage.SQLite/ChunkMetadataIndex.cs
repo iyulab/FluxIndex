@@ -29,22 +29,25 @@ internal static class ChunkMetadataIndex
     // Values bound per statement (well under SQLite's variable limit).
     private const int BatchSize = 900;
 
-    /// <summary>Creates the table with its triggers and fills it from the chunks already stored, all or nothing. A no-op once it exists.</summary>
+    /// <summary>
+    /// Creates the table with its triggers and fills it from the chunks already stored, all or nothing. In a store that has
+    /// the table with triggers of another version, only the triggers are replaced. Otherwise a no-op.
+    /// </summary>
     public static async Task EnsureAsync(DbContext context, CancellationToken cancellationToken)
     {
-        if (await ExistsAsync(context, cancellationToken))
+        if (await FindMissingSqlAsync(context, cancellationToken) is null)
             return;
 
-        // BEGIN IMMEDIATE (Microsoft.Data.Sqlite's default): a second process waits here and then finds the table.
+        // BEGIN IMMEDIATE (Microsoft.Data.Sqlite's default): a second process waits here and then finds nothing missing.
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-        if (await ExistsAsync(context, cancellationToken))
+        if (await FindMissingSqlAsync(context, cancellationToken) is not { } sql)
             return;
 
         var timeout = context.Database.GetCommandTimeout();
         context.Database.SetCommandTimeout(0); // the backfill reads every chunk of an existing store
         try
         {
-            await context.Database.ExecuteSqlRawAsync(CreateSql.Replace("{", "{{").Replace("}", "}}"), cancellationToken);
+            await context.Database.ExecuteSqlRawAsync(sql.Replace("{", "{{").Replace("}", "}}"), cancellationToken);
         }
         finally
         {
@@ -54,10 +57,25 @@ internal static class ChunkMetadataIndex
         await transaction.CommitAsync(cancellationToken);
     }
 
-    private static Task<bool> ExistsAsync(DbContext context, CancellationToken cancellationToken) =>
-        context.Database
-            .SqlQuery<int>($"SELECT 1 AS \"Value\" FROM sqlite_master WHERE type = 'table' AND name = {TableName}")
-            .AnyAsync(cancellationToken);
+    /// <summary>What brings the store to this version of the index, or null when it is there.</summary>
+    private static async Task<string?> FindMissingSqlAsync(DbContext context, CancellationToken cancellationToken)
+    {
+        var stored = (await context.Database
+            .SqlQuery<string>($"SELECT sql AS \"Value\" FROM sqlite_master WHERE name = {TableName} OR (type = 'trigger' AND name LIKE {TableName + "%"})")
+            .ToListAsync(cancellationToken))
+            .Select(Normalize)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var missing = s_triggers
+            .Where(t => !stored.Contains(Normalize(t.Sql)))
+            .Select(t => $"DROP TRIGGER IF EXISTS {t.Name};\n{t.Sql};")
+            .ToList();
+        if (!stored.Any(sql => sql.StartsWith("CREATE TABLE", StringComparison.Ordinal)))
+            missing.Insert(0, CreateTableSql);
+        return missing.Count == 0 ? null : string.Join('\n', missing);
+
+        static string Normalize(string sql) => sql.ReplaceLineEndings("\n");
+    }
 
     /// <summary>
     /// The chunks that hold one of <paramref name="values"/> under <paramref name="key"/>, or null when there are more than
@@ -100,46 +118,64 @@ internal static class ChunkMetadataIndex
         $"WHEN typeof({row}.value) = 'integer' THEN CAST({row}.value AS TEXT) ELSE x'' END";
 
     // A JSON null is a key that was never written (MetadataValues), and a chunk without a value matches no named value.
-    private static string RowsOf(string json, string chunkId, string from) => $"""
-        SELECT e.key, {Value("e")}, {chunkId}
-        FROM {from}json_each(CASE WHEN json_valid({json}) THEN {json} ELSE '[]' END) e
+    private static string ScalarsOf(string json, string select, string from = "") => $"""
+        SELECT {select}, {Value("e")} FROM {from}json_each({Parsed(json)}) e
         WHERE e.key IS NOT NULL AND e.type NOT IN ('array','null')
-        UNION
-        SELECT e.key, {Value("a")}, {chunkId}
-        FROM {from}json_each(CASE WHEN json_valid({json}) THEN {json} ELSE '[]' END) e,
-             json_each(CASE WHEN e.type = 'array' THEN e.value ELSE '[]' END) a
+        """;
+
+    private static string ElementsOf(string json, string select, string from = "") => $"""
+        SELECT {select}, {Value("a")} FROM {from}json_each({Parsed(json)}) e, json_each(CASE WHEN e.type = 'array' THEN e.value ELSE '[]' END) a
         WHERE e.key IS NOT NULL AND a.type <> 'null'
         """;
 
-    private static readonly string s_insertNew = $"""
-        INSERT OR IGNORE INTO {TableName} (meta_key, meta_value, chunk_id)
-        {RowsOf("NEW.Metadata", "NEW.Id", "")};
+    private static string Parsed(string json) => $"CASE WHEN json_valid({json}) THEN {json} ELSE '[]' END";
+
+    private static string Insert(string json, string chunkId, string from = "") => $"""
+        INSERT OR IGNORE INTO {TableName} (chunk_id, meta_key, meta_value)
+        {ScalarsOf(json, $"{chunkId}, e.key", from)}
+        UNION
+        {ElementsOf(json, $"{chunkId}, e.key", from)};
         """;
 
-    // By the old values, so the primary key finds the rows and no second index is needed.
-    private static readonly string s_deleteOld = $"""
-        DELETE FROM {TableName} WHERE (meta_key, meta_value, chunk_id) IN ({RowsOf("OLD.Metadata", "OLD.Id", "")});
-        """;
+    // By the old values, so the primary key finds the rows and no second index is needed. The shape decides that: given one
+    // subquery with a UNION, SQLite reads the whole table for every chunk; without the chunk_id term it reads, once ANALYZE
+    // has run, every chunk that shares the value.
+    private static string Delete(string rows) => $"DELETE FROM {TableName} WHERE chunk_id = OLD.Id AND (meta_key, meta_value) IN ({rows});";
 
-    private static readonly string CreateSql = $"""
+    private static readonly string s_insertNew = Insert("NEW.Metadata", "NEW.Id");
+
+    private static readonly string s_deleteOld =
+        Delete(ScalarsOf("OLD.Metadata", "CAST(e.key AS TEXT)")) + "\n" + Delete(ElementsOf("OLD.Metadata", "CAST(e.key AS TEXT)"));
+
+    private static readonly string CreateTableSql = $"""
         CREATE TABLE {TableName} (
             meta_key TEXT NOT NULL,
             meta_value NOT NULL,
             chunk_id TEXT NOT NULL,
             PRIMARY KEY (meta_key, meta_value, chunk_id)
         ) WITHOUT ROWID;
-        INSERT OR IGNORE INTO {TableName} (meta_key, meta_value, chunk_id)
-        {RowsOf("c.Metadata", "c.Id", "vector_chunks c, ")};
-        CREATE TRIGGER vector_chunk_metadata_insert AFTER INSERT ON vector_chunks BEGIN
-            {s_insertNew}
-        END;
-        CREATE TRIGGER vector_chunk_metadata_delete AFTER DELETE ON vector_chunks BEGIN
-            {s_deleteOld}
-        END;
-        CREATE TRIGGER vector_chunk_metadata_update AFTER UPDATE OF Id, Metadata ON vector_chunks
-        WHEN OLD.Id IS NOT NEW.Id OR OLD.Metadata IS NOT NEW.Metadata BEGIN
-            {s_deleteOld}
-            {s_insertNew}
-        END;
+        {Insert("c.Metadata", "c.Id", "vector_chunks c, ")}
+
         """;
+
+    private static readonly (string Name, string Sql)[] s_triggers =
+    [
+        ($"{TableName}_insert", $"""
+            CREATE TRIGGER {TableName}_insert AFTER INSERT ON vector_chunks BEGIN
+                {s_insertNew}
+            END
+            """),
+        ($"{TableName}_delete", $"""
+            CREATE TRIGGER {TableName}_delete AFTER DELETE ON vector_chunks BEGIN
+                {s_deleteOld}
+            END
+            """),
+        ($"{TableName}_update", $"""
+            CREATE TRIGGER {TableName}_update AFTER UPDATE OF Id, Metadata ON vector_chunks
+            WHEN OLD.Id IS NOT NEW.Id OR OLD.Metadata IS NOT NEW.Metadata BEGIN
+                {s_deleteOld}
+                {s_insertNew}
+            END
+            """),
+    ];
 }

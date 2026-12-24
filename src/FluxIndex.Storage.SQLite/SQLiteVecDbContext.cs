@@ -28,6 +28,11 @@ public partial class SQLiteVecDbContext : DbContext
         _options = sqliteOptions.Value;
         _extensionLoader = extensionLoader;
         _logger = logger;
+
+        // Every write rolls its whole transaction back when it fails, so the savepoint EF Core opens around SaveChanges
+        // inside one is never used. It is not free: with temp_store = MEMORY (the default here) SQLite walks the savepoint's
+        // journal from its start for every statement that fires a trigger, and a large delete grows with its square.
+        Database.AutoSavepointsEnabled = false;
     }
 
     // 메타데이터 테이블 (기존 방식과 호환)
