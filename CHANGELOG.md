@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.117.1] - 2026-12-24
 
 ### Fixed
 - **Deleting many chunks from a SQLite (sqlite-vec) store costs what is deleted, not its square.** Since 0.117.0 every deleted chunk read the whole metadata index, and a delete inside a transaction slowed down further as it went on, so clearing 20,000 chunks took a minute or more while every other write waited. It takes about 11 s on a machine where 5,000 take 4 s. Updates that change metadata gain the same way. A store that 0.117.0 opened gets the corrected triggers when it is opened; the index is not rebuilt.
