@@ -627,25 +627,15 @@ Console.WriteLine($"Time: {results.SearchTime.TotalMilliseconds}ms");
 
 #### How stores apply a metadata filter
 
-A filter narrows *which* chunks can be returned, but where it runs differs by store, and that
-difference is visible in the results when a scope is narrow relative to the store:
+A filter narrows *which* chunks can be returned. Every store returns the nearest chunks that match, however narrow the
+scope is; what differs is where the filter runs and what it costs:
 
 | Store | Where the filter runs |
 |---|---|
-| `FluxIndex.Storage.Qdrant` | Server-side, as part of the search — a true pre-filter |
-| `FluxIndex.Storage.PostgreSQL` (both stores) | In the SQL query — a true pre-filter |
-| `FluxIndex.Storage.SQLite` (non-vec stores) | In memory, over every row, before any trim |
-| `FluxIndex.Storage.SQLite` (`SQLiteVecVectorStore`) | **After** a `TopK * 3` nearest-neighbour window |
-
-For `SQLiteVecVectorStore` the metadata is not part of the index the search runs against, so
-candidates are selected by similarity first and filtered afterwards. If enough non-matching chunks
-score higher than your matches, your matches never enter the window and the result comes back
-short — no error, just fewer rows than exist.
-
-That store logs a warning when exactly that happens (the filter ran, the window came back full,
-and the result still fell short of `TopK`), so it is visible rather than silent. If you see it,
-raise `TopK`, narrow the query, or split the data across stores. If your workload depends on
-narrow scopes over a large store, prefer any of the others.
+| `FluxIndex.Storage.Qdrant` | Server-side, as part of the search |
+| `FluxIndex.Storage.PostgreSQL` (both stores) | In the SQL query |
+| `FluxIndex.Storage.SQLite` (`SQLiteVecVectorStore`) | A filter that allows at most half the store is resolved to its chunks first, and only those are measured; a wider one is matched on the nearest-neighbour results |
+| `FluxIndex.Storage.SQLite` (non-vec stores) | In memory, over every row |
 
 ---
 

@@ -369,7 +369,7 @@ matters for recall/performance at scale:
 |-------|------------------------|------------------------|-------|
 | PostgreSQL | ✅ native (jsonb `@>`, multi-value = per-element OR) | ✅ single SQL DELETE | Add a GIN index on `Metadata` for large collections: `CREATE INDEX ON vectors USING gin (metadata jsonb_path_ops);` |
 | Qdrant | ✅ native (payload filter, multi-value = MatchAny) | ✅ | Payload indexes created on startup. Since 0.35.0, serving an *empty* collection while a sibling of the same base name holds data logs a warning — a naming-strategy or embedding-identity change leaves the old data behind (`FailOnCollectionMismatch` makes it a startup failure). See [GUIDE](docs/GUIDE.md#storage-backends) |
-| SQLite (sqlite-vec) | ✅ exact (KNN window, then exact scan when the window cannot fill `topK`) | ✅ | vec0 cannot index metadata, so the filter runs after the KNN; a window that comes back full without filling `topK` falls through to an exact scan, so a narrow scope in a large store is still answered |
+| SQLite (sqlite-vec) | ✅ exact | ✅ | An equality or any-of filter that allows at most half the store is resolved to its chunks first, through an index the store keeps (`vector_chunk_metadata`), and only those are measured: the smaller the scope, the cheaper the search. A wider filter is matched on the KNN's results |
 | SQLite (in-memory scan) | ✅ pre-trim | ✅ | Full scan store |
 | InMemory (SDK) | ✅ pre-trim | ✅ | |
 
@@ -388,9 +388,9 @@ Filter semantics (identical across every store):
 - **Keys combine with AND** — a chunk must satisfy every filter entry.
 - **`document_id`** (`FilterKeys.DocumentId`) matches the chunk's own document id — in every vector
   store and in the keyword leg — so a chunk is inside its document's scope whether or not its metadata
-  repeats the id. Every other key is a metadata key. Prefer it for a scope of documents: the SQLite vector store resolves
-  a `document_id` scope through its index before an exact scan, so a narrow scope costs what the scope costs (0.91.0). A
-  custom `IVectorStore` that matches in memory can read the same scope from `MetadataFilterMatcher.Compile(filters).DocumentIds`.
+  repeats the id. Every other key is a metadata key. Prefer it for a scope of documents. A
+  custom `IVectorStore` that can look rows up by one key can read what a match must hold from
+  `MetadataFilterMatcher.Compile(filters).RequiredValues` (or `.DocumentIds`), resolve that scope first and match only its rows.
 - **Scalar value** → equality. Values compare by their JSON text representation (`"true"`,
   invariant-culture numbers, ordinal strings), so a value that round-trips through a JSON column
   still matches the raw value you filter on. The same semantics apply in the SDK's `Retriever`.

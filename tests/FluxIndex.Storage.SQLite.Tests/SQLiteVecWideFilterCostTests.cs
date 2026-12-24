@@ -11,35 +11,10 @@ using Xunit;
 namespace FluxIndex.Storage.SQLite.Tests;
 
 /// <summary>
-/// What a vault-wide scope costs on the vector leg. A consumer that owns many vaults in one store
-/// (FluxFeed's <c>VaultManager</c>) limits even an unscoped search to "the documents of this vault",
-/// so the filter carries one allowed value per document — thousands of them. On the keyword leg that
-/// shape was quadratic until it was fixed (9.4 s to 78 ms over 6,000 entries); this fixes what the
-/// same shape costs here, because the two legs filter by entirely different mechanisms.
-///
-/// <para>
-/// This store cannot push a metadata filter into the KNN — metadata lives in <c>vector_chunks</c>,
-/// not in the vec0 table. It over-fetches a window of <c>topK * 3</c> and matches in memory, and only
-/// when that window cannot fill <c>topK</c> does it scan every vector exactly. So the cost here is
-/// governed by how *selective* the filter is, not by how many values it carries — which is the
-/// opposite of the keyword leg, where the value count drove the cost.
-/// </para>
-///
-/// <para>
-/// Measured over 6,000 chunks of 384 dimensions, <c>topK</c> 10: unscoped 6 ms, scoped to every
-/// document (6,000 allowed values) 6 ms, scoped to 100 documents 277 ms before 0.46.0 and 63 ms
-/// after. A vault-wide scope is free and a narrow one is not, because only the narrow one leaves the
-/// window short and pays for the exact walk.
-/// </para>
-///
-/// <para>
-/// Where that time went is worth recording, because two plausible answers were measured and were
-/// both wrong. It was not the filter matching (compiling the filter once instead of per row moved
-/// 277 ms to 298 ms — nothing), and it was not deserializing each row's metadata (6,000 of these
-/// small JSON documents deserialize and match in 9 ms). It was the scan binding the query vector as
-/// text: a scalar distance function is called per row, so every row re-parsed the whole 384-value
-/// query vector. Binding a float32 blob took it to 63 ms. The rest is the paged metadata reads.
-/// </para>
+/// What a scope costs on the vector leg, for a consumer that keeps many vaults or tenants in one store. A filter allowing
+/// every document fills the KNN's window and costs what no filter costs; one allowing a small part of the store is resolved
+/// to its chunks first, so its cost follows the scope whether it names documents or a metadata value. Before the metadata
+/// index a narrow metadata scope measured every vector: 65 ms over 6,000 chunks, 1.4 s over 60,000.
 /// </summary>
 [Collection("SQLite Tests")]
 [Trait("Category", "Performance")]
@@ -119,10 +94,10 @@ public class SQLiteVecWideFilterCostTests : IAsyncLifetime
         var everyDocument = Filter(Enumerable.Range(0, Entries).Select(i => $"doc{i}"));
         var narrowScope = Filter(Enumerable.Range(0, 100).Select(i => $"doc{i}"));
 
-        async Task<(TimeSpan Elapsed, int Count, bool Scanned)> MeasureAsync(Dictionary<string, object>? filters)
+        async Task<(TimeSpan Elapsed, int Count, bool Resolved)> MeasureAsync(Dictionary<string, object>? filters)
         {
             await store.SearchAsync(query, 10, -1f, filters, ct);      // warm the page cache
-            var before = _logs.Debugs.Count(m => m.Contains("exact scan", StringComparison.Ordinal));
+            var before = _logs.Debugs.Count(m => m.Contains("resolved its filter", StringComparison.Ordinal));
 
             // The fastest of several runs: other work on the machine only ever adds time, so the minimum is what the
             // search itself costs, where one sample of a few milliseconds compared the load instead.
@@ -137,7 +112,7 @@ public class SQLiteVecWideFilterCostTests : IAsyncLifetime
                     elapsed = took;
             }
 
-            var after = _logs.Debugs.Count(m => m.Contains("exact scan", StringComparison.Ordinal));
+            var after = _logs.Debugs.Count(m => m.Contains("resolved its filter", StringComparison.Ordinal));
             return (elapsed, results.Count(), after > before);
         }
 
@@ -151,15 +126,10 @@ public class SQLiteVecWideFilterCostTests : IAsyncLifetime
         everyDoc.Count.Should().Be(10, "a filter that allows every document must not change the answer");
         narrow.Count.Should().Be(10, "100 of 6,000 documents still hold more than topK matches");
 
-        // Why the two filters cost differently, asserted rather than inferred from the timings: the
-        // wide one fills the window on the first pass, the narrow one cannot and pays for the walk.
-        everyDoc.Scanned.Should().BeFalse("every document passes, so the topK*3 window already fills topK");
-        narrow.Scanned.Should().BeTrue("100 of 6,000 documents cannot fill a window of 30, so the store walks every vector");
+        everyDoc.Resolved.Should().BeFalse("every document passes, so the topK*3 window already fills topK");
+        narrow.Resolved.Should().BeTrue("100 of 6,000 documents are resolved to their chunks first");
+        narrowById.Resolved.Should().BeTrue();
 
-        // The measurement this fixes: a vault-wide scope carries one value per document, and on this
-        // leg that costs about what no filter costs — the window fills on the first pass, so only the
-        // window's rows are matched in memory. Contrast the keyword leg, where the same shape was
-        // ~300x before the fix.
         var report =
             $"unscoped {unscoped.Elapsed.TotalMilliseconds:F0} ms, scoped to every document "
             + $"{everyDoc.Elapsed.TotalMilliseconds:F0} ms, scoped to 100 documents "
@@ -167,17 +137,10 @@ public class SQLiteVecWideFilterCostTests : IAsyncLifetime
 
         everyDoc.Elapsed.Should().BeLessThan(unscoped.Elapsed * 25, report);
 
-        // The narrow scope still costs more — it walks every vector, and paging that metadata is
-        // what 0.46.0 did not address. The bound is set where the text-bound query vector would put
-        // it back (it was ~46x), so a return of that defect fails here rather than only showing up
-        // as a consumer's latency report.
-        narrow.Elapsed.Should().BeLessThan(unscoped.Elapsed * 25, report);
-
-        // A document scope (what folder and file scopes send) is resolved before the exact scan, so the scan reads the
-        // scope's 100 vectors instead of all 6,000. Measured: 65 ms before, 19 ms after (unscoped 6 ms).
+        // Measuring every vector, as a narrow metadata scope did, costs about ten times the unscoped search.
+        narrow.Elapsed.Should().BeLessThan(unscoped.Elapsed * 5, report);
         narrowById.Count.Should().Be(10);
-        narrowById.Scanned.Should().BeTrue();
-        narrowById.Elapsed.Should().BeLessThan(narrow.Elapsed, report + $", scoped by document id {narrowById.Elapsed.TotalMilliseconds:F0} ms");
+        narrowById.Elapsed.Should().BeLessThan(unscoped.Elapsed * 5, report + $", scoped by document id {narrowById.Elapsed.TotalMilliseconds:F0} ms");
     }
 
     private static Dictionary<string, object> DocumentScope(IEnumerable<string> documentIds) =>

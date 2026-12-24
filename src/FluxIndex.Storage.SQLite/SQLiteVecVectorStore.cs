@@ -780,21 +780,14 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
         // sqlite-vec 네이티브 검색 사용
         var vectorString = "[" + string.Join(",", queryEmbedding.Select(f => f.ToString("F6", CultureInfo.InvariantCulture))) + "]";
 
-        // Metadata lives in vector_chunks, not in the vec0 table, so the filter cannot be part of the
-        // KNN. The KNN runs first, over a window over-fetched when a filter is present, and the filter
-        // is applied to it in distance order. When the window comes back full and the filter still
-        // cannot fill topK, matching chunks may rank past it — so the store scans every vector exactly
-        // and keeps walking in distance order (see ScanAllDistancesAsync); the on-disk schema is
-        // unchanged, so there is nothing to migrate. (vec0 metadata columns cannot express a scope of
-        // many documents — no IN operator — and partition keys assume hundreds of vectors per value.)
+        // Metadata lives in vector_chunks, not in the vec0 table, so the filter cannot be part of the KNN. (vec0 metadata
+        // columns have no IN operator, and partition keys assume hundreds of vectors per value.)
         //
-        // Cost: vec0 is brute-force, so the scan's distances cost about what the KNN's do, but the
-        // walk that follows does not — it reads every candidate's metadata in pages and matches it in
-        // memory. Measured over 6,000 chunks at topK 10 (SQLiteVecWideFilterCostTests): unfiltered
-        // 6 ms, a filter allowing every document 6 ms (the window fills, no walk), a filter allowing
-        // 100 of them about 63 ms (277 ms before the scan bound the query vector as a float32 BLOB).
-        // So a wide scope is free here and a narrow one is not — the opposite of the keyword leg — and
-        // the narrow cost grows with the store, not with the scope. The rest is the metadata page walk.
+        // A filter that allows at most half the store is resolved to its chunks first (ChunkMetadataIndex), and only those are
+        // measured: a few by reading their vectors, more by a KNN that is given their ids. A wider filter goes through the
+        // KNN alone, over a window over-fetched for it and matched in distance order; only when that window comes back full
+        // and still cannot fill topK is it resolved too. What neither reaches is found by measuring every vector.
+        var matcher = MetadataFilterMatcher.Compile(filters);
         var requestedK = filters is { Count: > 0 } ? (long)topK * 3 : topK;
 
         // vec0 rejects a KNN k above its compile-time ceiling ("k value in knn query too large"), and
@@ -815,6 +808,13 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
         {
             // Opened, with sqlite-vec loaded, by OpenContextAsync — the extension is per connection.
             var connection = context.Database.GetDbConnection();
+
+            if (!matcher.IsMatchAll && await FindNarrowScopeAsync(connection, matcher, cancellationToken) is { } scope)
+            {
+                var found = await SearchScopeAsync(connection, scope, queryEmbedding, topK, minScore, matcher, cancellationToken);
+                LogVecSearchCompleted(_logger, found.Count);
+                return found;
+            }
 
             // Step 1: KNN search — retrieve all k results, filter by score later.
             // Distance filtering is deferred because the vec0 table may use L2 or cosine
@@ -853,24 +853,25 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
 
             knnResults.Sort((a, b) => a.Distance.CompareTo(b.Distance));
             var (results, reachedScoreFloor) = await CollectInDistanceOrderAsync(
-                connection, knnResults, topK, minScore, filters, cancellationToken);
+                connection, knnResults, topK, minScore, matcher, cancellationToken);
 
             // A full window that still could not fill topK leaves candidates unexamined past it —
             // unless the walk stopped at minScore, in which case everything further is farther still.
             if (windowFull && results.Count < topK && !reachedScoreFloor)
             {
-                // A document scope (FilterKeys.DocumentId - what folder and file scopes send) is resolved first, so
-                // the exact scan covers the scope's vectors only and its cost follows the scope, not the store. Any
-                // other filter cannot be resolved in SQL without restating the match semantics, so it scans everything.
-                var documentScope = MetadataFilterMatcher.Compile(filters).DocumentIds;
-                var all = documentScope is null
-                    ? await ScanAllDistancesAsync(connection, queryEmbedding, cancellationToken)
-                    : await ScanDocumentScopeDistancesAsync(connection, documentScope, queryEmbedding, cancellationToken);
-                if (documentScope is not null || all.Count > knnResults.Count)
+                if (await FindScopeAsync(connection, matcher, cancellationToken) is { } scopeIds)
                 {
-                    LogVecExactScopedScan(_logger, knnK, results.Count, topK, all.Count);
-                    (results, _) = await CollectInDistanceOrderAsync(
-                        connection, all, topK, minScore, filters, cancellationToken);
+                    results = await SearchScopeAsync(connection, scopeIds, queryEmbedding, topK, minScore, matcher, cancellationToken);
+                }
+                else
+                {
+                    var all = await ScanAllDistancesAsync(connection, queryEmbedding, cancellationToken);
+                    if (all.Count > knnResults.Count)
+                    {
+                        LogVecExactScopedScan(_logger, knnK, results.Count, topK, all.Count);
+                        (results, _) = await CollectInDistanceOrderAsync(
+                            connection, all, topK, minScore, matcher, cancellationToken);
+                    }
                 }
             }
 
@@ -898,13 +899,10 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
         List<(string ChunkId, float Distance)> candidates,
         int topK,
         float minScore,
-        Dictionary<string, object>? filters,
+        MetadataFilterMatcher matcher,
         CancellationToken cancellationToken)
     {
         var results = new List<DocumentChunk>();
-        // Compiled once for the whole walk: this loop is the one that can touch every vector in the
-        // store, so expanding the filter per row made a narrow scope quadratic in allowed values.
-        var matcher = MetadataFilterMatcher.Compile(filters);
 
         for (var offset = 0; offset < candidates.Count && results.Count < topK; offset += CandidatePageSize)
         {
@@ -1011,62 +1009,128 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
         return all;
     }
 
-    // Ids bound per statement while resolving a document scope (well under SQLite's variable limit).
-    private const int ScopeBatchSize = 900;
+    /// <summary>
+    /// The chunks one entry of the filter allows, when there is an entry that allows at most half the store; null otherwise.
+    /// A superset of the matches: the other entries are left to the matcher.
+    /// </summary>
+    private static async Task<HashSet<string>?> FindNarrowScopeAsync(
+        System.Data.Common.DbConnection connection, MetadataFilterMatcher matcher, CancellationToken cancellationToken)
+    {
+        var limit = await StoreSizeAsync(connection, cancellationToken) / 2;
+        HashSet<string>? narrowest = null;
+        foreach (var (key, values) in matcher.RequiredValues)
+        {
+            if (await ChunkMetadataIndex.FindAsync(connection, key, values, limit, cancellationToken) is not { } found)
+                continue;
+            narrowest = found;
+            limit = found.Count - 1L; // only a narrower entry is worth reading to its end
+            if (limit < 0)
+                break;
+        }
+
+        return narrowest;
+    }
+
+    /// <summary>At least the number of chunks in the store, without counting them.</summary>
+    private static async Task<long> StoreSizeAsync(System.Data.Common.DbConnection connection, CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT max(rowid) FROM vector_chunks";
+        return await command.ExecuteScalarAsync(cancellationToken) is long rows ? rows : 0;
+    }
 
     /// <summary>
-    /// The distances of the vectors whose chunk belongs to one of <paramref name="documentIds"/>, ascending: the scope is
-    /// resolved through the <c>DocumentId</c> index of <c>vector_chunks</c>, then only those vectors are read from the vec0
-    /// table by primary key. Same metric and values as <see cref="ScanAllDistancesAsync"/>.
+    /// The nearest <paramref name="topK"/> matches among <paramref name="scope"/>, exact: by reading the vectors of a small
+    /// scope, by a KNN limited to the ids of a larger one.
     /// </summary>
-    private async Task<List<(string ChunkId, float Distance)>> ScanDocumentScopeDistancesAsync(
+    private async Task<List<DocumentChunk>> SearchScopeAsync(
         System.Data.Common.DbConnection connection,
-        IReadOnlyCollection<string> documentIds,
+        HashSet<string> scope,
         float[] queryEmbedding,
+        int topK,
+        float minScore,
+        MetadataFilterMatcher matcher,
         CancellationToken cancellationToken)
     {
-        var chunkIds = new List<string>();
-        foreach (var batch in documentIds.Chunk(ScopeBatchSize))
-        {
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = $"SELECT Id FROM vector_chunks WHERE DocumentId IN ({string.Join(",", batch.Select((_, i) => $"@d{i}"))})";
-            for (var i = 0; i < batch.Length; i++)
-            {
-                cmd.Parameters.Add(new Microsoft.Data.Sqlite.SqliteParameter($"@d{i}", batch[i]));
-            }
+        if (scope.Count == 0)
+            return [];
 
-            using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+        var ids = JsonSerializer.Serialize(scope);
+        List<DocumentChunk> results;
+        if (scope.Count > await StoreSizeAsync(connection, cancellationToken) / await ScopedReadCostAsync(connection, cancellationToken))
+        {
+            // The scope is a superset of the matches, so a window can come back short of topK; the next one is the largest
+            // vec0 allows.
+            foreach (var k in new[] { Math.Min((long)topK * 3, SqliteVecMaxK), SqliteVecMaxK }.Distinct())
             {
-                chunkIds.Add(reader.GetString(0));
+                var window = await ReadDistancesAsync(
+                    connection,
+                    $"SELECT chunk_id, distance FROM {_options.GetVecTableName()} WHERE embedding MATCH @vector AND k = {k} AND chunk_id IN (SELECT value FROM json_each(@ids))",
+                    queryEmbedding, ids, cancellationToken);
+                LogVecScopeResolvedFirst(_logger, scope.Count, window.Count);
+                (results, var reachedScoreFloor) = await CollectInDistanceOrderAsync(connection, window, topK, minScore, matcher, cancellationToken);
+                if (results.Count >= topK || reachedScoreFloor || window.Count < k)
+                    return results;
             }
         }
 
-        var distances = new List<(string ChunkId, float Distance)>(chunkIds.Count);
-        var vector = ToVectorBlob(queryEmbedding);
-        var function = VecDistanceFunction(_options.VecTableOptions);
-        foreach (var batch in chunkIds.Chunk(ScopeBatchSize))
-        {
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = $@"
-                SELECT chunk_id, {function}(embedding, @vector)
-                FROM {_options.GetVecTableName()}
-                WHERE chunk_id IN ({string.Join(",", batch.Select((_, i) => $"@c{i}"))})";
-            cmd.Parameters.Add(new Microsoft.Data.Sqlite.SqliteParameter("@vector", vector));
-            for (var i = 0; i < batch.Length; i++)
-            {
-                cmd.Parameters.Add(new Microsoft.Data.Sqlite.SqliteParameter($"@c{i}", batch[i]));
-            }
+        // The cross join keeps the ids outside: each is then a lookup by primary key, where "chunk_id IN (...)" without a
+        // MATCH makes vec0 read the whole table.
+        var all = await ReadDistancesAsync(
+            connection,
+            $"SELECT v.chunk_id, {VecDistanceFunction(_options.VecTableOptions)}(v.embedding, @vector) FROM json_each(@ids) ids CROSS JOIN {_options.GetVecTableName()} v ON v.chunk_id = ids.value",
+            queryEmbedding, ids, cancellationToken);
+        LogVecScopeResolvedFirst(_logger, scope.Count, all.Count);
+        (results, _) = await CollectInDistanceOrderAsync(connection, all, topK, minScore, matcher, cancellationToken);
+        return results;
+    }
 
-            using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                distances.Add((reader.GetString(0), reader.GetFloat(1)));
-            }
+    /// <summary>
+    /// How many vectors a KNN measures in the time one is read by its id. Measured at 384 dimensions: about 400 with vec0's
+    /// default block of 1,024 vectors, about 60 with blocks of 64 (<see cref="SQLiteVecOptions.VecTableDefinition"/>).
+    /// </summary>
+    private async Task<long> ScopedReadCostAsync(System.Data.Common.DbConnection connection, CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT size FROM {_options.GetVecTableName()}_chunks LIMIT 1";
+        var blockSize = await command.ExecuteScalarAsync(cancellationToken) is long size ? size : 1024;
+        return 30 + (blockSize * 2 / 5);
+    }
+
+    private static async Task<List<(string ChunkId, float Distance)>> ReadDistancesAsync(
+        System.Data.Common.DbConnection connection, string sql, float[] queryEmbedding, string ids, CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.Parameters.Add(new Microsoft.Data.Sqlite.SqliteParameter("@vector", ToVectorBlob(queryEmbedding)));
+        command.Parameters.Add(new Microsoft.Data.Sqlite.SqliteParameter("@ids", ids));
+
+        var distances = new List<(string ChunkId, float Distance)>();
+        using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            distances.Add((reader.GetString(0), reader.GetFloat(1)));
         }
 
         distances.Sort((a, b) => a.Distance.CompareTo(b.Distance));
         return distances;
+    }
+
+    /// <summary>The chunks every entry of the filter allows, or null when no entry names the values it needs.</summary>
+    private static async Task<HashSet<string>?> FindScopeAsync(
+        System.Data.Common.DbConnection connection, MetadataFilterMatcher matcher, CancellationToken cancellationToken)
+    {
+        HashSet<string>? scope = null;
+        foreach (var (key, values) in matcher.RequiredValues)
+        {
+            var found = (await ChunkMetadataIndex.FindAsync(connection, key, values, long.MaxValue, cancellationToken))!;
+            if (scope is null)
+                scope = found;
+            else
+                scope.IntersectWith(found);
+        }
+
+        return scope;
     }
 
     /// <summary>
@@ -1961,6 +2025,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
         // backfill then gives pre-column rows their real TotalChunks instead of a silent 0.
         SQLiteSchemaProvisioner.Provision(context);
         await TotalChunksBackfill.RunAsync(context, "vector_chunks", cancellationToken);
+        await ChunkMetadataIndex.EnsureAsync(context, cancellationToken);
     }
 
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken)

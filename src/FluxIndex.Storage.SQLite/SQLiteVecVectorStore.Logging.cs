@@ -64,6 +64,9 @@ public partial class SQLiteVecVectorStore
         Message = "sqlite-vec KNN window of {WindowSize} candidates came back full but yielded {Count} of {TopK} results after the metadata filter; continuing with an exact scan of {Rows} vectors")]
     private static partial void LogVecExactScopedScan(ILogger logger, int windowSize, int count, int topK, int rows);
 
+    [LoggerMessage(Level = LogLevel.Debug, Message = "sqlite-vec search resolved its filter to {Chunks} chunks and measured them; {Rows} candidates")]
+    private static partial void LogVecScopeResolvedFirst(ILogger logger, int chunks, int rows);
+
     [LoggerMessage(
         Level = LogLevel.Debug,
         Message = "sqlite-vec KNN window of {RequestedK} candidates was clamped to {MaxK} and came back full; results beyond it are reached by an exact scan when the window cannot fill the request")]

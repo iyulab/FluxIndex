@@ -154,6 +154,7 @@ public partial class SQLiteVecDbContext : DbContext
             // the backfill that gives those older rows a real value.
             SQLiteSchemaProvisioner.Provision(this);
             await TotalChunksBackfill.RunAsync(this, "vector_chunks", cancellationToken);
+            await ChunkMetadataIndex.EnsureAsync(this, cancellationToken);
 
             if (_options.UseSQLiteVec)
             {

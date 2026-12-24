@@ -212,7 +212,7 @@ public partial class SQLiteVecExtensionLoader : ISQLiteVecExtensionLoader
                 return await RecreateVecTableAsync(connection, tableName, vectorDimension, options, cancellationToken);
             }
 
-            var sql = $"CREATE VIRTUAL TABLE IF NOT EXISTS {tableName} USING vec0(chunk_id TEXT PRIMARY KEY, embedding float[{vectorDimension}] {options})";
+            var sql = $"CREATE VIRTUAL TABLE IF NOT EXISTS {tableName} USING {SQLiteVecOptions.VecTableDefinition(vectorDimension, options)}";
 
             using var command = connection.CreateCommand();
             command.CommandText = sql;

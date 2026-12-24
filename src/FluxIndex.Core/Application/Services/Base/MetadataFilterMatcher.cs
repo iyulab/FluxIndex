@@ -61,6 +61,16 @@ public sealed class MetadataFilterMatcher
     }
 
     /// <summary>
+    /// For each filter entry that does not admit a missing value, its key and the normalized values it accepts. A matching row
+    /// holds one of them under every key listed (<see cref="FilterKeys.DocumentId"/> means the row's document id), so a store
+    /// that can look rows up by one key can resolve that scope first and match only those rows with <see cref="Matches"/>.
+    /// </summary>
+    public IEnumerable<(string Key, IReadOnlyCollection<string> Values)> RequiredValues =>
+        from entry in _entries
+        where !entry.AllowsNull
+        select (entry.Key, (IReadOnlyCollection<string>)entry.Alternatives);
+
+    /// <summary>
     /// Expands and normalizes <paramref name="filters"/> once. Throws the same exceptions
     /// <see cref="VectorStoreBase.ExpandFilterValue"/> throws for an unsupported or empty value.
     /// </summary>

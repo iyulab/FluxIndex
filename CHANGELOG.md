@@ -5,6 +5,15 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Added
+- **`MetadataFilterMatcher.RequiredValues`** gives, for each filter entry, the key and the values a match must hold, so a custom `IVectorStore` can resolve a scope by one key before it compares any row.
+
+### Changed
+- **A vector search with a narrow metadata filter on SQLite (sqlite-vec) costs what its scope costs, not what the store costs.** An equality or any-of filter that allows at most half the store is resolved to its chunks through an index before any vector is measured. Over 60,000 chunks of 384 dimensions, a scope of 30 went from 1.6 s to 2 ms, one of 1,000 from 1.4 s to 0.1 s, one of 12,000 from 1.4 s to 0.2 s; a `document_id` scope gains the same way. Results are the same. The index is a table, `vector_chunk_metadata`, that triggers on `vector_chunks` keep current. An existing store builds it when it is opened (about 4 s for 60,000 chunks, once); it added about a fifth to the size of that database and to the time a batch takes to store.
+- **New sqlite-vec tables keep 64 vectors per block instead of 1,024**, which makes reading a vector by its id about six times cheaper. Existing tables keep theirs and need no change; `chunk_size=…` in `SQLiteVecOptions.VecTableOptions` sets another value.
+
 ## [0.116.0] - 2026-12-23
 
 ### Added

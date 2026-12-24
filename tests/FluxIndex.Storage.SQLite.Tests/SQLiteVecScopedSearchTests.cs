@@ -114,7 +114,7 @@ public class SQLiteVecScopedSearchTests : IAsyncLifetime
             TestContext.Current.CancellationToken);
 
         results.Select(r => r.DocumentId).Should().Equal("wanted");
-        _logs.Debugs.Should().Contain(m => m.Contains("exact scan"));
+        _logs.Debugs.Should().Contain(m => m.Contains("resolved its filter"));
         _logs.Warnings.Should().BeEmpty();
     }
 
@@ -323,13 +323,13 @@ public class SQLiteVecScopedSearchTests : IAsyncLifetime
         var scope = Enumerable.Range(0, 40).Select(i => $"doc{i * 50}").ToArray();
 
         var byDocumentId = (await store.SearchAsync(query, 10, -1f, new Dictionary<string, object> { [FilterKeys.DocumentId] = scope }, ct)).ToList();
-        _logs.Debugs.Last(m => m.Contains("exact scan", StringComparison.Ordinal))
-            .Should().Contain("exact scan of 80 vectors");
+        _logs.Debugs.Last(m => m.Contains("resolved its filter", StringComparison.Ordinal)).Should().Contain("to 80 chunks");
 
-        // The same scope as a metadata entry cannot be resolved in SQL, so it walks every vector - and must agree.
+        // The same scope as a metadata entry is resolved through the metadata index - and must agree.
         var byMetadata = (await store.SearchAsync(query, 10, -1f, new Dictionary<string, object> { ["doc"] = scope }, ct)).ToList();
-        _logs.Debugs.Last(m => m.Contains("exact scan", StringComparison.Ordinal))
-            .Should().Contain("exact scan of 4000 vectors");
+        _logs.Debugs.Where(m => m.Contains("resolved its filter", StringComparison.Ordinal)).Should().HaveCount(2)
+            .And.OnlyContain(m => m.Contains("to 80 chunks"));
+        _logs.Debugs.Should().NotContain(m => m.Contains("exact scan", StringComparison.Ordinal));
 
         byDocumentId.Should().HaveCount(10);
         byDocumentId.Select(c => c.Id).Should().Equal(byMetadata.Select(c => c.Id), "both paths are exact over the same scope");
