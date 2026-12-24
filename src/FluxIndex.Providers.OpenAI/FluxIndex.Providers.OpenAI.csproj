@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
     <PackageId>FluxIndex.Providers.OpenAI</PackageId>
     <Description>OpenAI-compatible embedding and reranking provider for FluxIndex</Description>
     <PackageTags>FluxIndex;OpenAI;Embedding;Reranker;RAG</PackageTags>

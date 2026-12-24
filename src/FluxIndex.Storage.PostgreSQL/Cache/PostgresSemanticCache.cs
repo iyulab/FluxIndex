@@ -97,7 +97,7 @@ public partial class PostgresSemanticCache : ISemanticCacheService, IDisposable
                 var accessedAt = DateTime.UtcNow;
 
                 // An increment in SQL: overlapping hits on one entry each count, and nothing else in the row is rewritten.
-                await context.Database.ExecuteSqlInterpolatedAsync(
+                await context.Database.ExecuteSqlAsync(
                     $@"UPDATE semantic_cache SET ""HitCount"" = ""HitCount"" + 1, ""LastAccessedAt"" = {accessedAt} WHERE ""Id"" = {entry.Id}",
                     cancellationToken);
                 await UpdateStatsAsync(context, true, cancellationToken);
@@ -251,7 +251,7 @@ public partial class PostgresSemanticCache : ISemanticCacheService, IDisposable
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var stopwatch = Stopwatch.StartNew();
 
-        var expiredCount = await context.Database.ExecuteSqlInterpolatedAsync(
+        var expiredCount = await context.Database.ExecuteSqlAsync(
             $@"DELETE FROM semantic_cache WHERE ""ExpiresAt"" < {DateTime.UtcNow}", cancellationToken);
 
         var currentCount = await context.SemanticCache.CountAsync(cancellationToken);
@@ -262,7 +262,7 @@ public partial class PostgresSemanticCache : ISemanticCacheService, IDisposable
             var excessCount = currentCount - _options.MaxEntries;
 
             // PostgreSQL에서 효율적인 LRU 삭제
-            lruRemoved = await context.Database.ExecuteSqlInterpolatedAsync($@"
+            lruRemoved = await context.Database.ExecuteSqlAsync($@"
                 DELETE FROM semantic_cache
                 WHERE ""Id"" IN (
                     SELECT ""Id"" FROM semantic_cache
@@ -297,7 +297,7 @@ public partial class PostgresSemanticCache : ISemanticCacheService, IDisposable
 
     private async Task RemoveUnreadableAsync(PostgresCacheDbContext context, SemanticCacheEntity entry, CancellationToken cancellationToken)
     {
-        await context.Database.ExecuteSqlInterpolatedAsync(
+        await context.Database.ExecuteSqlAsync(
             $@"DELETE FROM semantic_cache WHERE ""Id"" = {entry.Id}", cancellationToken);
         LogUnreadableEntryRemoved(_logger, entry.QueryHash);
     }
@@ -322,7 +322,7 @@ public partial class PostgresSemanticCache : ISemanticCacheService, IDisposable
         var hits = isHit ? 1L : 0L;
         var misses = isHit ? 0L : 1L;
         var now = DateTime.UtcNow;
-        await context.Database.ExecuteSqlInterpolatedAsync($@"
+        await context.Database.ExecuteSqlAsync($@"
             INSERT INTO cache_stats (""Id"", ""TotalHits"", ""TotalMisses"", ""TotalEvictions"", ""TotalEntries"", ""LastUpdated"")
             VALUES (1, {hits}, {misses}, 0, 0, {now})
             ON CONFLICT (""Id"") DO UPDATE SET
@@ -340,7 +340,7 @@ public partial class PostgresSemanticCache : ISemanticCacheService, IDisposable
             // LRU 방식으로 10% 삭제
             var removeCount = Math.Max(1, _options.MaxEntries / 10);
 
-            await context.Database.ExecuteSqlInterpolatedAsync($@"
+            await context.Database.ExecuteSqlAsync($@"
                 DELETE FROM semantic_cache
                 WHERE ""Id"" IN (
                     SELECT ""Id"" FROM semantic_cache
@@ -350,7 +350,7 @@ public partial class PostgresSemanticCache : ISemanticCacheService, IDisposable
 
             // 통계 업데이트 — an increment in SQL: the context is NoTracking, so an edit to a queried
             // statistics row would never be written.
-            await context.Database.ExecuteSqlInterpolatedAsync(
+            await context.Database.ExecuteSqlAsync(
                 $@"UPDATE cache_stats SET ""TotalEvictions"" = ""TotalEvictions"" + {removeCount} WHERE ""Id"" = 1",
                 cancellationToken);
 
@@ -372,7 +372,7 @@ public partial class PostgresSemanticCache : ISemanticCacheService, IDisposable
         try
         {
             await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-            var deleted = await context.Database.ExecuteSqlInterpolatedAsync(
+            var deleted = await context.Database.ExecuteSqlAsync(
                 $@"DELETE FROM semantic_cache WHERE ""ExpiresAt"" < {DateTime.UtcNow}", cancellationToken);
 
             _lastCleanup = DateTime.UtcNow;

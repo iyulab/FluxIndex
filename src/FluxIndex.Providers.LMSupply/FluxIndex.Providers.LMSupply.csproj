@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
     <PackageId>FluxIndex.Providers.LMSupply</PackageId>
     <Description>LMSupply local AI embedding, reranking, and text completion provider for FluxIndex</Description>
     <PackageTags>FluxIndex;LMSupply;Embedding;Reranker;TextCompletion;RAG;ONNX;Local</PackageTags>

@@ -23,7 +23,7 @@
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     
     <!-- Build Configuration -->
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- Each project states its own target: a TargetFramework here silently turns off TargetFrameworks in a project. -->
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

@@ -675,7 +675,7 @@ dotnet add package FluxIndex.Integrations.FileFlux   # PDF, DOCX, HWP parsing (o
 
 ## Requirements
 
-- .NET 10.0 or later
+- .NET 10.0 or later. The SQLite and PostgreSQL storage packages use EF Core 10 on .NET 10 and EF Core 11 on .NET 11
 - SQLite or PostgreSQL
 
 ## License

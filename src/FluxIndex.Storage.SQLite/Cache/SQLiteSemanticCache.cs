@@ -234,7 +234,7 @@ public partial class SQLiteSemanticCache : ISemanticCacheService, IDisposable
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var stopwatch = Stopwatch.StartNew();
 
-        var expiredCount = await context.Database.ExecuteSqlInterpolatedAsync(
+        var expiredCount = await context.Database.ExecuteSqlAsync(
             $"DELETE FROM semantic_cache WHERE ExpiresAt < {DateTime.UtcNow}", cancellationToken);
 
         var currentCount = await context.SemanticCache.CountAsync(cancellationToken);
@@ -274,7 +274,7 @@ public partial class SQLiteSemanticCache : ISemanticCacheService, IDisposable
 
     private async Task RemoveUnreadableAsync(SQLiteCacheDbContext context, SemanticCacheEntity entry, CancellationToken cancellationToken)
     {
-        await context.Database.ExecuteSqlInterpolatedAsync(
+        await context.Database.ExecuteSqlAsync(
             $@"DELETE FROM semantic_cache WHERE ""Id"" = {entry.Id}", cancellationToken);
         LogUnreadableEntryRemoved(_logger, entry.QueryHash);
     }
@@ -303,7 +303,7 @@ public partial class SQLiteSemanticCache : ISemanticCacheService, IDisposable
         var hits = isHit ? 1 : 0;
         var misses = isHit ? 0 : 1;
         var now = DateTime.UtcNow;
-        await context.Database.ExecuteSqlInterpolatedAsync($@"
+        await context.Database.ExecuteSqlAsync($@"
             INSERT INTO cache_stats (""Id"", ""TotalHits"", ""TotalMisses"", ""TotalEvictions"", ""TotalEntries"", ""LastUpdated"")
             VALUES (1, {hits}, {misses}, 0, 0, {now})
             ON CONFLICT(""Id"") DO UPDATE SET
@@ -330,7 +330,7 @@ public partial class SQLiteSemanticCache : ISemanticCacheService, IDisposable
 
             // 통계 업데이트 — an increment in SQL: the context is NoTracking, so an edit to a queried
             // statistics row would never be written.
-            await context.Database.ExecuteSqlInterpolatedAsync(
+            await context.Database.ExecuteSqlAsync(
                 $@"UPDATE cache_stats SET ""TotalEvictions"" = ""TotalEvictions"" + {removeCount} WHERE ""Id"" = 1",
                 cancellationToken);
 
@@ -352,7 +352,7 @@ public partial class SQLiteSemanticCache : ISemanticCacheService, IDisposable
         try
         {
             await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-            var deleted = await context.Database.ExecuteSqlInterpolatedAsync(
+            var deleted = await context.Database.ExecuteSqlAsync(
                 $"DELETE FROM semantic_cache WHERE ExpiresAt < {DateTime.UtcNow}", cancellationToken);
 
             _lastCleanup = DateTime.UtcNow;

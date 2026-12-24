@@ -8,6 +8,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ## [Unreleased]
 
 ### Added
+- **`FluxIndex.Storage.SQLite` and `FluxIndex.Storage.PostgreSQL` have a `net11.0` target that brings EF Core 11.** EF Core 11 exists for .NET 11 only, and the packages listed the EF Core 10 providers for every app. A .NET 11 app that used EF Core 11 itself got a mix of the two, and the SQLite store failed on first use with a `MissingMethodException`. Apps on .NET 10 keep EF Core 10. **Breaking for a `net11.0` app that stays on EF Core 10**: these packages now move it to 11. **Migration**: update the EF Core packages you reference to 11; a direct reference to `Microsoft.EntityFrameworkCore.Sqlite` 11 that worked around this can go.
 - **`MetadataFilterMatcher.RequiredValues`** gives, for each filter entry, the key and the values a match must hold, so a custom `IVectorStore` can resolve a scope by one key before it compares any row.
 
 ### Changed
