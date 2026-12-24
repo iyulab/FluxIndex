@@ -58,7 +58,7 @@ public sealed class PostgresKeywordSearchLockHoldTests : IAsyncLifetime
             .ToList();
 
         var largeWrite = Task.Run(() => large.IndexChunksAsync(batch, ct), ct);
-        await WaitForLongRunningTransactionAsync(TimeSpan.FromSeconds(3), ct);
+        await WaitForLongRunningTransactionAsync(largeWrite, ct);
 
         var elapsed = Stopwatch.StartNew();
         await small.IndexChunksAsync([DocumentChunk.Create("small", string.Join(' ', vocabulary.Take(50)), 0, 1)], ct);
@@ -72,13 +72,15 @@ public sealed class PostgresKeywordSearchLockHoldTests : IAsyncLifetime
         (await small.SearchAsync("word001", new KeywordSearchOptions { MaxResults = 200 }, ct)).Select(r => r.Chunk.DocumentId).Should().Contain(["large", "small"]);
     }
 
-    /// <summary>Waits until a transaction other than this connection's has been open for a while — the large write.</summary>
-    private async Task WaitForLongRunningTransactionAsync(TimeSpan within, CancellationToken ct)
+    /// <summary>
+    /// Waits until a transaction other than this connection's has been open for a while — the large write. The wait
+    /// ends with that write, not with a clock: how long it tokenizes before its transaction opens is up to the machine.
+    /// </summary>
+    private async Task WaitForLongRunningTransactionAsync(Task largeWrite, CancellationToken ct)
     {
         await using var connection = new NpgsqlConnection(_container.GetConnectionString());
         await connection.OpenAsync(ct);
-        var deadline = Stopwatch.StartNew();
-        while (deadline.Elapsed < within)
+        while (!largeWrite.IsCompleted)
         {
             await using var command = new NpgsqlCommand("""
                 SELECT COUNT(*) FROM pg_stat_activity
@@ -90,6 +92,7 @@ public sealed class PostgresKeywordSearchLockHoldTests : IAsyncLifetime
             await Task.Delay(50, ct);
         }
 
-        throw new TimeoutException("the large write never had a transaction open for 500 ms — the batch is too small to test the hold");
+        await largeWrite;
+        throw new InvalidOperationException("the large write never had a transaction open for 500 ms — the batch is too small to test the hold");
     }
 }
