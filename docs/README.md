@@ -7,6 +7,7 @@ RAG infrastructure library for .NET - Simple, fast, and local-first.
 | Document | Description |
 |----------|-------------|
 | [**GUIDE.md**](GUIDE.md) | Storage modes, setup, indexing, search, examples |
+| [**FEATURES.md**](FEATURES.md) | Every feature: what it does, the entry point, how to turn it on |
 | [**AI_PROVIDER_INTEGRATION.md**](AI_PROVIDER_INTEGRATION.md) | OpenAI, Azure, LMSupply, custom embedding/LLM integration |
 | [**REFERENCE.md**](REFERENCE.md) | Architecture, retrieval mechanisms, advanced topics |
 | [**ADVANCED_RAG.md**](ADVANCED_RAG.md) | GraphRAG, Self-RAG, Corrective RAG |

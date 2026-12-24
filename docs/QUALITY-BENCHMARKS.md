@@ -35,11 +35,24 @@ default through 0.102 (RRF; vector weight 0.8 for CJK or long queries, 0.6 middl
 | BEIR SciFact (test) | 300 | 0.6435 | 0.6629 | 0.6749 | **0.7062** |
 | BEIR NFCorpus (test) | 323 | 0.3150 | 0.3055 | **0.3472** | 0.3444 |
 
-**Where the keyword leg stands (MIRACL-ko, nDCG@10).** On the same 43,293 passages and 213 queries, a separate Okapi BM25
-implementation (k1 1.2, b 0.75) with the same character-pair tokens scores 0.4049, so 0.4079 is what BM25 gives with this
-tokenization. With Korean morphemes (Kiwi) it scores 0.4610, with whole words 0.2907. Published BM25 figures are for the full
-corpus of 1.49M passages and are not directly comparable: 0.419 in the MIRACL paper, 0.453 in
-[Pyserini's reproductions](https://castorini.github.io/pyserini/2cr/miracl.html). Recall@100 has not been measured yet.
+**Next to Lucene's BM25 (MIRACL-ko, the same 43,293 passages and 213 queries).** Anserini 2.4.0, the tool of MIRACL's own BM25
+baseline; brackets are 95% bootstrap intervals over the queries. [benchmarks/retrieval](../benchmarks/retrieval/README.md) has the
+scripts and commands.
+
+| Search | Tokens | nDCG@10 | Recall@100 |
+|---|---|---|---|
+| FluxIndex keyword | pairs of characters | 0.4079 [0.3548, 0.4613] | 0.8175 |
+| Lucene BM25, k1 1.2, b 0.75 | pairs of characters (`CJKAnalyzer`) | 0.4145 [0.3615, 0.4679] | 0.8134 |
+| Lucene BM25, k1 1.2, b 0.75 | Korean morphemes (`KoreanAnalyzer`) | 0.4546 [0.4019, 0.5066] | 0.9065 |
+| Lucene BM25, Anserini's k1 0.9, b 0.4 | Korean morphemes (`KoreanAnalyzer`) | 0.4799 [0.4282, 0.5308] | 0.9179 |
+| FluxIndex vector (bge-m3) | | 0.7024 [0.6602, 0.7422] | 0.9619 |
+| FluxIndex hybrid, vector 0.6 | | 0.7257 [0.6858, 0.7637] | 0.9746 |
+
+With the same tokens FluxIndex and Lucene rank alike: the difference is +0.0066 for Lucene, interval [−0.0043, +0.0179]. **On Korean,
+Lucene with its morphological analyzer is better than FluxIndex's keyword search as shipped**, by 0.047 with the same k1 and b and by
+0.072 at its own settings (both intervals exclude zero). FluxIndex takes an analyzer of your own (`ITextAnalyzer`); it ships none that
+knows Korean morphemes. Figures published for the full corpus of 1.49M passages are not comparable with these: 0.419 in the MIRACL
+paper, 0.453 in [Pyserini's reproductions](https://castorini.github.io/pyserini/2cr/miracl.html).
 
 The weights were chosen on MIRACL-ko, SciFact and NFCorpus; AutoRAG-ko was measured afterwards. Fitting the weight to an index's
 own labelled queries did not beat these fixed values on any set.

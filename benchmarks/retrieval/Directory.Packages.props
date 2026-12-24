@@ -1,0 +1,6 @@
+<Project>
+  <!-- The versions stand in RetrievalRuns.cs, not in the repository's central list. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

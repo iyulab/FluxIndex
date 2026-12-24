@@ -250,6 +250,9 @@ public class DocsSnippetCompileTests
             {
                 ["5.2 Extension Points"] = "names the extension interfaces with empty class bodies — a map of the seams, not an implementation",
             })),
+        // The feature list the README links to.
+        new("docs/FEATURES.md", 1, 0, ["FluxIndex.SDK"],
+            StandIns(CommonStandIns, [StandIn("FluxIndex.SDK.FluxIndexContextBuilder", "builder")])),
         // The documentation index: the two modes and a five-line start.
         new("docs/README.md", 2, 0,
             [

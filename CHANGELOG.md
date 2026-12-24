@@ -5,6 +5,12 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Documentation
+- **The README lists each feature in one line; the details are in `docs/FEATURES.md`.**
+- **`docs/QUALITY-BENCHMARKS.md` compares keyword search with Lucene on the same passages and gives Recall@100, and `benchmarks/retrieval` holds the programs that produce the numbers.** With a Korean morphological analyzer Lucene ranks better than the built-in keyword index.
+
 ## [0.117.1] - 2026-12-24
 
 ### Fixed
