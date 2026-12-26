@@ -10,6 +10,9 @@ service is registered). The builder registers `HybridSearchService` by default; 
 index replaces the in-memory BM25 leg. Over a Qdrant store without the builder: `AddQdrantWithHybridSearch` registers the same service. Fusion: set
 `HybridSearchOptions.FusionMethod`/`VectorWeight`/`SparseWeight` (from the SDK: `SearchOptions.FusionMethod`/`VectorWeight`/
 `KeywordWeight`/`RrfK` on `Retriever.SearchAsync`) and they are used as given; leave any unset and the service chooses it per query (Dynamic Alpha Tuning with `EnableDynamicAlphaTuning`, otherwise a query heuristic).
+Each leg brings `CandidateCount` candidates to the fusion (default 100; `SearchOptions.HybridCandidateCount` from the SDK) whatever
+`MaxResults`/`TopK` asks for, so a longer list keeps the order of a shorter one; asking for more than that widens the legs and can
+change it.
 `IHybridSearchService.SearchAsync` returns a `HybridSearchResponse`: `Results`, `Fusion` (the method, weights and who
 chose them) and `Legs` — for each leg whether it answered (`Completed` / `Failed` / `NotAvailable`, or `IndexEmpty` for
 a keyword index that holds no document), how many rows it gave and the exception that stopped it. `KeywordQuery` gives the keyword

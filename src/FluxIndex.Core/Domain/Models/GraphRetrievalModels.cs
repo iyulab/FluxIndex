@@ -54,7 +54,8 @@ public sealed record GraphChunkHit(
 /// </summary>
 /// <remarks>
 /// <see cref="GraphRetrievalOptions.Filters"/> left empty takes the query-level <see cref="HybridSearchOptions.Filters"/>,
-/// like the other two legs. The leg fetches <c>max(MaxResults, HybridSearchOptions.MaxResults)</c> chunks.
+/// like the other two legs. The leg fetches <see cref="HybridSearchOptions.CandidateCount"/> chunks, or more when its own
+/// <see cref="GraphRetrievalOptions.MaxResults"/> or the search's <see cref="HybridSearchOptions.MaxResults"/> is higher.
 /// </remarks>
 public record GraphLegOptions : GraphRetrievalOptions
 {

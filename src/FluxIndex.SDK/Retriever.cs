@@ -778,9 +778,6 @@ public partial class Retriever
                 Filters = filter ?? [],
                 LegFailure = LegFailureMode.Throw,
             };
-            // Each leg looks deeper than the list that is returned, so a row both legs hold can still win.
-            options.VectorOptions.MaxResults = maxResults * 2;
-            options.SparseOptions.MaxResults = maxResults * 2;
 
             Report(1, "Searching", "Searching the vector and keyword legs");
 

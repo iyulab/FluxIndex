@@ -157,6 +157,18 @@ public record HybridSearchOptions
     public int MaxResults { get; set; } = 10;
 
     /// <summary>
+    /// How many candidates each leg brings to the fusion, whatever <see cref="MaxResults"/> asks for. Default 100. A leg
+    /// brings more when its own <c>MaxResults</c> or <see cref="MaxResults"/> is higher.
+    /// </summary>
+    /// <remarks>
+    /// The candidates decide the ranking, not only its length: relative score fusion scales each leg's scores between the
+    /// lowest and the highest candidate, and a row counts for both legs only when both brought it. So up to this many
+    /// results, asking for more of them keeps the order of the ones above. A lower value makes the legs cheaper and the
+    /// ranking worse.
+    /// </remarks>
+    public int CandidateCount { get; set; } = 100;
+
+    /// <summary>
     /// How the two legs are fused. Null (the default) lets the service choose per query — Dynamic Alpha Tuning when
     /// <see cref="EnableDynamicAlphaTuning"/> is on, otherwise its query heuristic. A value you set is used as is;
     /// the service never replaces it.

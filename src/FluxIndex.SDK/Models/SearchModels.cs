@@ -130,6 +130,13 @@ public class SearchOptions
     public double? RrfK { get; set; }
 
     /// <summary>
+    /// How many candidates each leg of a hybrid search brings to the fusion, whatever <see cref="TopK"/> asks for. Unset
+    /// keeps the service default (100). Up to this many results, a higher <see cref="TopK"/> keeps the order of the ones
+    /// above; past it the legs widen with <see cref="TopK"/> and the order can change.
+    /// </summary>
+    public int? HybridCandidateCount { get; set; }
+
+    /// <summary>
     /// What a hybrid search does when one of its legs fails: answer from the other and report it in
     /// <see cref="SearchResponse.Legs"/> (the default), or throw
     /// <see cref="Core.Domain.Models.HybridSearchLegException"/>. When no leg that carries weight is left it throws either way.

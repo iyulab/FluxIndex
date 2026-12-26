@@ -162,7 +162,7 @@ public class HybridSearchQuantizationTests
         mockQuantizedStore.SearchWithRerankAsync(
                 embedding,
                 quantizedVector,
-                10,
+                100,
                 3,
                 0.0f,
                 Arg.Any<Dictionary<string, object>?>(),

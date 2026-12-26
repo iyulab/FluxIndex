@@ -74,10 +74,11 @@ public class HybridSearchGraphLegTests
     }
 
     [Fact]
-    public async Task The_leg_takes_the_query_scope_and_fetches_at_least_the_result_count()
+    public async Task The_leg_takes_the_query_scope_and_fetches_as_many_candidates_as_the_others()
     {
         var options = Rrf(new GraphLegOptions { MaxResults = 5, Partition = "tenant-a" });
-        options.MaxResults = 12;
+        options.MaxResults = 3;
+        options.CandidateCount = 12;
         options.Filters = new Dictionary<string, object> { ["tenant"] = "a" };
 
         await Service().SearchAsync("q", options, TestContext.Current.CancellationToken);

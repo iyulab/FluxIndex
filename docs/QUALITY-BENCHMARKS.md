@@ -35,6 +35,17 @@ default through 0.102 (RRF; vector weight 0.8 for CJK or long queries, 0.6 middl
 | BEIR SciFact (test) | 300 | 0.6435 | 0.6629 | 0.6749 | **0.7062** |
 | BEIR NFCorpus (test) | 323 | 0.3150 | 0.3055 | **0.3472** | 0.3444 |
 
+**How many candidates each leg brings (nDCG@10, the current default fusion).** The table above was measured with 100, which is the
+default of `HybridSearchOptions.CandidateCount` since 0.118. Before, a search for 10 results fused 10 candidates a leg. The
+brackets are paired 95% bootstrap intervals of the difference between 100 and 10.
+
+| Set | 10 | 20 | 50 | 100 | 100 against 10 |
+|---|---|---|---|---|---|
+| MIRACL-ko | 0.6777 | 0.6951 | 0.7147 | 0.7257 | +0.048 [+0.028, +0.069] |
+| AutoRAG-ko | 0.9026 | 0.9028 | 0.9098 | 0.9164 | +0.014 [+0.003, +0.027] |
+| BEIR SciFact | 0.6976 | 0.7004 | 0.7067 | 0.7062 | +0.009 [-0.002, +0.020] |
+| BEIR NFCorpus | 0.3339 | 0.3371 | 0.3436 | 0.3444 | +0.011 [+0.004, +0.017] |
+
 **Next to Lucene's BM25 (MIRACL-ko, the same 43,293 passages and 213 queries).** Anserini 2.4.0, the tool of MIRACL's own BM25
 baseline; brackets are 95% bootstrap intervals over the queries. [benchmarks/retrieval](../benchmarks/retrieval/README.md) has the
 scripts and commands.

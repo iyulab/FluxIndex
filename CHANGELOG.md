@@ -10,7 +10,10 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ### Added
 - **A product quantizer is trained once.** The SQLite and PostgreSQL quantized stores keep its codebook beside the copies made with it, and a restarted app takes it for its searches and writes; before, quantized search did not work until the quantizer was trained again, and then compared new codes with old ones that meant something else. `IQuantizedVectorStore.LoadQuantizerAsync` loads it explicitly and says whether training is needed; `ICodebookQuantizer` is the interface for a quantizer of your own. With `AutoMigrate` off on PostgreSQL, create `fluxindex_quantizer_codebooks` (see `docs/REFERENCE.md`).
 
+- **`HybridSearchOptions.CandidateCount` and `SearchOptions.HybridCandidateCount`** set how many candidates each leg of a hybrid search brings to the fusion, apart from how many results are returned.
+
 ### Changed
+- **Breaking by observation: a hybrid search ranks 100 candidates a leg, whatever number of results is asked for.** The number of results was also the number of candidates, so `TopK = 10` and `TopK = 50` gave the first ten in a different order, and the usual `TopK = 10` ranked worst. nDCG@10 for ten results goes from 0.678 to 0.726 on MIRACL-ko and rises on the three other sets measured (`docs/QUALITY-BENCHMARKS.md`). Scores change, and `Legs` reports up to 100 rows a leg. More than 100 results still widens the legs. **Migration**: none needed; `CandidateCount = 10` (`HybridCandidateCount` in the SDK) gives the ranking of before for ten results.
 - **Breaking by observation: product-quantized copies made with another codebook are not searched.** After training again, and for copies written by an earlier version, run `VectorQuantizationMigrationService.MigrateAllAsync` once; until then a search with rerank answers from the full vectors and a warning names how many copies were left out. Scalar and binary quantization are not affected.
 
 ### Documentation

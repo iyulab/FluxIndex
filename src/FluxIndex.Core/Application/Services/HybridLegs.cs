@@ -12,6 +12,13 @@ namespace FluxIndex.Core.Application.Services;
 public static partial class HybridLegs
 {
     /// <summary>
+    /// How many candidates a leg fetches: <see cref="HybridSearchOptions.CandidateCount"/>, or more when the leg's own
+    /// maximum or the number of results asked for is higher.
+    /// </summary>
+    internal static int CandidatesFor(HybridSearchOptions options, int legMaximum)
+        => Math.Max(options.CandidateCount, Math.Max(legMaximum, options.MaxResults));
+
+    /// <summary>
     /// Runs one leg. A failure becomes a report with no rows; an <see cref="ArgumentException"/> (the caller's error: a scoped
     /// query must not be answered without its scope) and a cancellation of <paramref name="cancellationToken"/> pass through.
     /// </summary>

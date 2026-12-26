@@ -498,14 +498,8 @@ public partial class HybridSearchService : IHybridSearchService
             : (rows, report);
     }
 
-    /// <summary>
-    /// How many candidates a leg fetches: its own <c>MaxResults</c>, but never fewer than the fused list
-    /// is asked to return. The legs default to 10, so a caller that set only
-    /// <see cref="HybridSearchOptions.MaxResults"/> got two lists of 10 fused into at most 20 results —
-    /// about 15 after duplicates — whatever it asked for.
-    /// </summary>
     private static int VectorLegSize(HybridSearchOptions options)
-        => Math.Max(options.VectorOptions.MaxResults, options.MaxResults);
+        => HybridLegs.CandidatesFor(options, options.VectorOptions.MaxResults);
 
     /// <summary>
     /// Adapts the fusion-facing sparse options onto the keyword service contract.
@@ -519,7 +513,7 @@ public partial class HybridSearchService : IHybridSearchService
 
         return new KeywordSearchOptions
         {
-            MaxResults = Math.Max(sparseOptions.MaxResults, options.MaxResults),
+            MaxResults = HybridLegs.CandidatesFor(options, sparseOptions.MaxResults),
             MinScore = sparseOptions.MinScore,
             K1 = sparseOptions.K1,
             B = sparseOptions.B,

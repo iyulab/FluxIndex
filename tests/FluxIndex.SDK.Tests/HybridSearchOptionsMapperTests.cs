@@ -66,6 +66,14 @@ public class HybridSearchOptionsMapperTests
         defaultK.RrfK.Should().Be(new Core.Domain.Models.HybridSearchOptions().RrfK);
     }
 
+    [Fact]
+    public void FromSearchOptions_CarriesTheCandidateCount_AndKeepsTheServiceDefaultWhenUnset()
+    {
+        HybridSearchOptionsMapper.FromSearchOptions(new SearchOptions { HybridCandidateCount = 30 }).CandidateCount.Should().Be(30);
+        HybridSearchOptionsMapper.FromSearchOptions(new SearchOptions()).CandidateCount
+            .Should().Be(new Core.Domain.Models.HybridSearchOptions().CandidateCount);
+    }
+
     // === Metadata filters ===
     //
     // Vector-only search applied SearchOptions.MetadataFilters and the hybrid path dropped them, so

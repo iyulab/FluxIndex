@@ -52,7 +52,7 @@ public static class HybridGraphLeg
 
     /// <summary>
     /// Runs the graph leg: the retriever under the leg's options, scoped by <see cref="HybridSearchOptions.EffectiveGraphFilters"/>,
-    /// fetching <c>max(leg MaxResults, search MaxResults)</c>. No rows and no report when the leg is off. A failure is reported
+    /// fetching as many candidates as the other legs (<see cref="HybridLegs.CandidatesFor"/>). No rows and no report when the leg is off. A failure is reported
     /// as <see cref="HybridLegs.RunAsync"/> reports the other legs'.
     /// </summary>
     public static async Task<(IReadOnlyList<GraphChunkHit> Rows, HybridLegReport? Report)> RunAsync(
@@ -71,7 +71,7 @@ public static class HybridGraphLeg
         var retrieval = graph with
         {
             Filters = options.EffectiveGraphFilters,
-            MaxResults = Math.Max(graph.MaxResults, options.MaxResults),
+            MaxResults = HybridLegs.CandidatesFor(options, graph.MaxResults),
         };
 
         return await HybridLegs.RunAsync(

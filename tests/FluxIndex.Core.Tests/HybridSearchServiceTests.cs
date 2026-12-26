@@ -104,7 +104,7 @@ public class HybridSearchServiceTests
         await _mockEmbeddingService.Received(1).GenerateQueryEmbeddingAsync(query, Arg.Any<CancellationToken>());
 
         // Verify that both vector and sparse searches were called
-        await _mockVectorStore.Received(1).SearchAsync(embedding, 10, 0.0f, Arg.Any<Dictionary<string, object>?>(), Arg.Any<CancellationToken>());
+        await _mockVectorStore.Received(1).SearchAsync(embedding, 100, 0.0f, Arg.Any<Dictionary<string, object>?>(), Arg.Any<CancellationToken>());
         await _mockKeywordSearchService.Received(1).SearchAsync(query, Arg.Any<KeywordSearchOptions>(), Arg.Any<CancellationToken>());
     }
 
@@ -141,7 +141,7 @@ public class HybridSearchServiceTests
 
         // Assert
         Assert.NotNull(results);
-        await _mockVectorStore.Received(1).SearchAsync(embedding, 10, 0.0f, Arg.Any<Dictionary<string, object>?>(), Arg.Any<CancellationToken>());
+        await _mockVectorStore.Received(1).SearchAsync(embedding, 100, 0.0f, Arg.Any<Dictionary<string, object>?>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]

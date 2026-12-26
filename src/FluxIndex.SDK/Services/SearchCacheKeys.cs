@@ -37,7 +37,7 @@ internal static class SearchCacheKeys
     /// </summary>
     public static string HybridSearch(string generation, string query, int fetchCount, SearchOptions options)
         => FormattableString.Invariant(
-            $"hsearch2:{generation}:{FilterScope.Of(options.MetadataFilters)}:{fetchCount}:{options.MinSimilarity}:{options.VectorWeight}:{options.KeywordWeight}:{options.FusionMethod}:{options.RrfK}:{query}");
+            $"hsearch3:{generation}:{FilterScope.Of(options.MetadataFilters)}:{fetchCount}:{options.MinSimilarity}:{options.VectorWeight}:{options.KeywordWeight}:{options.FusionMethod}:{options.RrfK}:{options.HybridCandidateCount}:{query}");
 
     public static async Task<string> CurrentGenerationAsync(ICacheService cache, CancellationToken cancellationToken)
     {
