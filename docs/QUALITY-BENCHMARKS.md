@@ -46,6 +46,10 @@ brackets are paired 95% bootstrap intervals of the difference between 100 and 10
 | BEIR SciFact | 0.6976 | 0.7004 | 0.7067 | 0.7062 | +0.009 [-0.002, +0.020] |
 | BEIR NFCorpus | 0.3339 | 0.3371 | 0.3436 | 0.3444 | +0.011 [+0.004, +0.017] |
 
+The wider legs cost time. Over the 43,293 MIRACL-ko passages the median search for ten results took 11 to 16 % longer with 100
+candidates than with 10 on sqlite-vec (two runs), and 83 ms against 56 ms on PostgreSQL with an HNSW index, one search at a time
+and without the embedding of the question.
+
 **Next to Lucene's BM25 (MIRACL-ko, the same 43,293 passages and 213 queries).** Anserini 2.4.0, the tool of MIRACL's own BM25
 baseline; brackets are 95% bootstrap intervals over the queries. [benchmarks/retrieval](../benchmarks/retrieval/README.md) has the
 scripts and commands.

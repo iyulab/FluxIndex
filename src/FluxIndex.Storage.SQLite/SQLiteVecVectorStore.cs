@@ -1205,12 +1205,15 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             var textWeight = 1.0f - weight;
             var k = _options.RrfK;
 
+            // As many candidates a leg as the hybrid service ranks, so the number of results asked for does not reorder them.
+            var candidates = Math.Max(topK * 2, new FluxIndex.Core.Domain.Models.HybridSearchOptions().CandidateCount);
+
             // 1. 벡터 검색 수행
             var vectorResults = new Dictionary<string, (int Rank, DocumentChunk Chunk, float VectorScore)>();
             if (VecTableActive && queryEmbedding != null && queryEmbedding.Length > 0)
             {
                 await ThrowIfSwitchedAwayAsync(context, cancellationToken);
-                var vectorChunks = await SearchWithSQLiteVecAsync(context, queryEmbedding, topK * 2, minScore, filters, cancellationToken);
+                var vectorChunks = await SearchWithSQLiteVecAsync(context, queryEmbedding, candidates, minScore, filters, cancellationToken);
                 int rank = 1;
                 foreach (var chunk in vectorChunks)
                 {
@@ -1223,7 +1226,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             var ftsResults = new Dictionary<string, (int Rank, DocumentChunk Chunk, float BM25Score)>();
             if (_options.UseFts5 && !string.IsNullOrWhiteSpace(textQuery))
             {
-                var ftsChunks = await SearchWithFts5Async(context, textQuery, topK * 2, filters, cancellationToken);
+                var ftsChunks = await SearchWithFts5Async(context, textQuery, candidates, filters, cancellationToken);
                 int rank = 1;
                 foreach (var (chunk, bm25Score) in ftsChunks)
                 {

@@ -93,6 +93,28 @@ public class SQLiteVecNativeHybridScopeTests : IAsyncLifetime
         new() { ["document_id"] = new HashSet<string>(documentIds) };
 
     [Fact]
+    public async Task TheNumberOfResultsAskedFor_DoesNotReorderTheFirstOnes()
+    {
+        CITestHelper.SkipIfSqliteVecNotAvailable();
+        var ct = TestContext.Current.CancellationToken;
+        var store = _serviceProvider.GetRequiredService<IVectorStore>();
+        // Fourth by vector and first by text, chunk 3 is the best of both. With two candidates a leg its vector rank is not seen.
+        await store.StoreBatchAsync(Enumerable.Range(0, 12).Select(i => Chunk(
+            "doc", i, [1f, 0.05f * i, 0, 0, 0, 0, 0, 0],
+            i == 3 ? "budget budget budget" : i >= 8 ? $"budget and other words of passage number {i}" : $"passage number {i}")).ToList(), ct);
+        var hybrid = (INativeHybridSearch)store;
+
+        var one = (await hybrid.HybridSearchAsync(Query, "budget", topK: 1, cancellationToken: ct)).Single();
+        var ten = (await hybrid.HybridSearchAsync(Query, "budget", topK: 10, cancellationToken: ct)).First();
+
+        ten.Chunk.ChunkIndex.Should().Be(3);
+        one.Chunk.Id.Should().Be(ten.Chunk.Id);
+        one.VectorRank.Should().Be(ten.VectorRank);
+        one.SparseRank.Should().Be(ten.SparseRank);
+        one.FusedScore.Should().Be(ten.FusedScore);
+    }
+
+    [Fact]
     public async Task Unscoped_FusesChunksOfBothDocuments()
     {
         CITestHelper.SkipIfSqliteVecNotAvailable();
