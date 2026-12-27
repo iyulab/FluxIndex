@@ -83,6 +83,18 @@ public class SQLiteOptions
     public int WalAutocheckpoint { get; set; } = 1000;
 
     /// <summary>
+    /// Whether a delete overwrites what it deletes. On by default: the text and the vector of a deleted chunk are gone from the database
+    /// file once the delete has reached it. Off, SQLite only marks the space as free and the text stays readable in the
+    /// file until something else is written there.
+    /// </summary>
+    /// <remarks>
+    /// Recent writes are also in the <c>-wal</c> file until SQLite reuses it; <see cref="SQLiteMaintenance.CheckpointAsync"/>
+    /// empties it. What was deleted while this was off, or by an earlier version, is removed by
+    /// <see cref="SQLiteMaintenance.PurgeDeletedContentAsync"/>.
+    /// </remarks>
+    public bool SecureDelete { get; set; } = true;
+
+    /// <summary>
     /// Auto vacuum 모드 (NONE, FULL, INCREMENTAL).
     /// INCREMENTAL: 점진적 파일 크기 관리 (권장)
     /// </summary>

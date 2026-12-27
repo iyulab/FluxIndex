@@ -10,11 +10,17 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ### Added
 - **A product quantizer is trained once.** The SQLite and PostgreSQL quantized stores keep its codebook beside the copies made with it, and a restarted app takes it for its searches and writes; before, quantized search did not work until the quantizer was trained again, and then compared new codes with old ones that meant something else. `IQuantizedVectorStore.LoadQuantizerAsync` loads it explicitly and says whether training is needed; `ICodebookQuantizer` is the interface for a quantizer of your own. With `AutoMigrate` off on PostgreSQL, create `fluxindex_quantizer_codebooks` (see `docs/REFERENCE.md`).
 
+- **`SQLiteMaintenance` clears a database file of deleted content.** `CheckpointAsync` empties the write-ahead log, when the application chooses to; `PurgeDeletedContentAsync` rewrites the file once and removes what earlier versions left in it. Both say whether another connection kept the log from being emptied.
+
 - **`HybridSearchOptions.CandidateCount` and `SearchOptions.HybridCandidateCount`** set how many candidates each leg of a hybrid search brings to the fusion, apart from how many results are returned.
 
 ### Changed
 - **Breaking by observation: a hybrid search ranks 100 candidates a leg, whatever number of results is asked for.** The number of results was also the number of candidates, so `TopK = 10` and `TopK = 50` gave the first ten in a different order, and the usual `TopK = 10` ranked worst. nDCG@10 for ten results goes from 0.678 to 0.726 on MIRACL-ko and rises on the three other sets measured (`docs/QUALITY-BENCHMARKS.md`). Scores change, and `Legs` reports up to 100 rows a leg. More than 100 results still widens the legs. The sqlite-vec store's own fusion (`INativeHybridSearch`) does the same. A search takes longer for it: about 11 to 16 % at the median on sqlite-vec and 27 ms on PostgreSQL, over 43,293 passages. **Migration**: none needed; `CandidateCount = 10` (`HybridCandidateCount` in the SDK) gives the ranking of before for ten results.
 - **Breaking by observation: product-quantized copies made with another codebook are not searched.** After training again, and for copies written by an earlier version, run `VectorQuantizationMigrationService.MigrateAllAsync` once; until then a search with rerank answers from the full vectors and a warning names how many copies were left out. Scalar and binary quantization are not affected.
+
+### Fixed
+- **Deleted text no longer stays in a SQLite database file.** A deleted or replaced chunk was gone from every search, but its text, its words in the full-text index and its vector could still be read from the file. They are overwritten now, in every SQLite store, the keyword index, the graph and the semantic cache. **An existing database keeps what it has until `SQLiteMaintenance.PurgeDeletedContentAsync` has run once.** On sqlite-vec, deleting one document of 20 chunks takes about 0.3 s instead of 0.05 s; large deletes take about what they did. `SQLiteOptions.SecureDelete = false` gives the old behavior. The full-text index of a store that this version has opened needs SQLite 3.42 or later to be read by other tools.
+- **Storing a chunk again with the same text, or changing only its metadata, no longer re-indexes its words** in the sqlite-vec store's full-text index.
 
 ### Documentation
 - **The README lists each feature in one line; the details are in `docs/FEATURES.md`.**

@@ -6,7 +6,7 @@ namespace FluxIndex.Storage.SQLite;
 
 /// <summary>
 /// The <see cref="SQLiteOptions"/> settings SQLite keeps per connection — <c>busy_timeout</c>, <c>cache_size</c>,
-/// <c>mmap_size</c>, <c>temp_store</c>, <c>synchronous</c>, <c>wal_autocheckpoint</c>. A connection forgets them when it
+/// <c>mmap_size</c>, <c>temp_store</c>, <c>synchronous</c>, <c>wal_autocheckpoint</c>, <c>secure_delete</c>. A connection forgets them when it
 /// closes and a new one starts from SQLite's defaults, so they are applied each time a connection opens; applying them
 /// once at startup (as the schema migration did) left every later connection at the defaults.
 /// </summary>
@@ -27,7 +27,8 @@ internal static class SQLiteConnectionPragmas
             string.Create(invariant, $"PRAGMA mmap_size={Math.Max(0, options.MmapSize)}"),
             $"PRAGMA temp_store={options.TempStore.ToString().ToUpperInvariant()}",
             $"PRAGMA synchronous={options.Synchronous.ToString().ToUpperInvariant()}",
-            string.Create(invariant, $"PRAGMA wal_autocheckpoint={options.WalAutocheckpoint}"));
+            string.Create(invariant, $"PRAGMA wal_autocheckpoint={options.WalAutocheckpoint}"),
+            $"PRAGMA secure_delete={(options.SecureDelete ? "ON" : "OFF")}");
     }
 
     /// <summary>Runs <paramref name="pragmas"/> on an open connection.</summary>

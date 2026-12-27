@@ -401,7 +401,7 @@ internal static partial class SQLitePragmaHelper
     /// <summary>
     /// Applies the settings SQLite stores in the database file: WAL journal mode, page size (new databases only) and auto
     /// vacuum. The per-connection settings (busy_timeout, cache_size, mmap_size, temp_store, synchronous,
-    /// wal_autocheckpoint) are applied on every connection by <see cref="SQLiteConnectionPragmaInterceptor"/>, including the
+    /// wal_autocheckpoint, secure_delete) are applied on every connection by <see cref="SQLiteConnectionPragmaInterceptor"/>, including the
     /// one this method runs on.
     /// </summary>
     public static async Task ApplyPragmaOptimizationsAsync<TContext>(

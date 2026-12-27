@@ -159,7 +159,6 @@ public partial class SQLiteVecVectorStore
                 .ToDictionaryAsync(c => c.Id, c => c.Content, StringComparer.Ordinal, cancellationToken);
 
             // target comes from TableOf (8 hex characters); the values are parameters.
-            var deleteSql = $"DELETE FROM {target} WHERE chunk_id = {{0}}";
             var insertSql = $"INSERT INTO {target} (chunk_id, embedding) VALUES ({{0}}, {{1}})";
             var written = new List<(string Id, string? Revision)>();
             foreach (var chunk in chunks)
@@ -167,7 +166,7 @@ public partial class SQLiteVecVectorStore
                 if (!current.TryGetValue(chunk.Id, out var text) || !string.Equals(text, chunk.Content, StringComparison.Ordinal))
                     continue;
                 var vector = "[" + string.Join(",", chunk.Embedding!.Select(f => f.ToString("R", CultureInfo.InvariantCulture))) + "]";
-                await context.Database.ExecuteSqlRawAsync(deleteSql, [chunk.Id], cancellationToken);
+                await context.DeleteVectorRowAsync(target, chunk.Id, cancellationToken);
                 await context.Database.ExecuteSqlRawAsync(insertSql, [chunk.Id, vector], cancellationToken);
                 written.Add((chunk.Id, chunk.VectorSpaceRevision));
             }
@@ -224,7 +223,14 @@ public partial class SQLiteVecVectorStore
                     return false;
 
                 // Vectors the active space no longer holds (a chunk deleted, or re-stored without a vector, during the build).
-                var pruneSql = $"DELETE FROM {target} WHERE chunk_id NOT IN (SELECT chunk_id FROM {activeTable})";
+                var gone = $" WHERE chunk_id NOT IN (SELECT chunk_id FROM {activeTable})";
+                if (_options.SecureDelete)
+                {
+                    var zeroSql = SQLiteVecDbContext.ZeroVectorSql(target) + gone;
+                    await context.Database.ExecuteSqlRawAsync(zeroSql, cancellationToken);
+                }
+
+                var pruneSql = $"DELETE FROM {target}" + gone;
                 await context.Database.ExecuteSqlRawAsync(pruneSql, cancellationToken);
             }
 

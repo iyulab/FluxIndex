@@ -233,27 +233,113 @@ public partial class SQLiteVecDbContext : DbContext
                     END";
                 await deleteTrigger.ExecuteNonQueryAsync(cancellationToken);
 
-                // UPDATE 트리거
-                using var updateTrigger = connection.CreateCommand();
-                updateTrigger.CommandText = @"
-                    CREATE TRIGGER IF NOT EXISTS chunk_fts_update AFTER UPDATE ON vector_chunks BEGIN
-                        INSERT INTO chunk_fts(chunk_fts, rowid, content) VALUES('delete', OLD.rowid, OLD.Content);
-                        INSERT INTO chunk_fts(rowid, content) VALUES (NEW.rowid, NEW.Content);
-                    END";
-                await updateTrigger.ExecuteNonQueryAsync(cancellationToken);
-
                 LogFts5Created(_logger, _options.Fts5Tokenizer);
             }
             else
             {
                 LogFts5AlreadyExists(_logger);
             }
+
+            await EnsureFts5UpdateTriggerAsync(connection, cancellationToken);
+            await ApplyFts5SecureDeleteAsync(connection, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             LogFts5InitFailed(_logger, ex);
             // FTS5 실패는 치명적이지 않음 - 벡터 검색은 계속 작동
         }
+    }
+
+    /// <summary>
+    /// Creates the trigger that re-indexes a chunk whose text changed. Earlier versions fired it for every update, so a
+    /// change of metadata alone, or storing the same text again, removed and added every word of the text; a store they made gets this one.
+    /// </summary>
+    private static async Task EnsureFts5UpdateTriggerAsync(System.Data.Common.DbConnection connection, CancellationToken cancellationToken)
+    {
+        const string trigger = """
+            CREATE TRIGGER chunk_fts_update AFTER UPDATE OF Content ON vector_chunks WHEN OLD.Content IS NOT NEW.Content BEGIN
+                INSERT INTO chunk_fts(chunk_fts, rowid, content) VALUES('delete', OLD.rowid, OLD.Content);
+                INSERT INTO chunk_fts(rowid, content) VALUES (NEW.rowid, NEW.Content);
+            END
+            """;
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'chunk_fts_update'";
+        if (string.Equals(await command.ExecuteScalarAsync(cancellationToken) as string, trigger, StringComparison.Ordinal))
+            return;
+
+        command.CommandText = "DROP TRIGGER IF EXISTS chunk_fts_update;" + trigger;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>Saves; deleted and replaced chunks leave the full-text index as <see cref="RemoveTextAsync"/> describes.</summary>
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) =>
+        RemoveTextAsync(
+            ChangeTracker.Entries<VectorChunkEntity>().Count(entry =>
+                entry.State == EntityState.Deleted
+                || (entry.State == EntityState.Modified && entry.Property(e => e.Content).IsModified)),
+            () => base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken),
+            cancellationToken);
+
+    /// <summary>
+    /// Runs <paramref name="write"/>, which deletes or replaces the text of <paramref name="removed"/> chunks, and picks the
+    /// cheaper of the two ways to get their words out of the full-text index. With its <c>secure-delete</c> setting FTS5
+    /// removes every word where it stands, which costs about ten times a plain delete per chunk. Once a noticeable part of the
+    /// index goes, marking the chunks and merging the index afterwards (<c>optimize</c>, which costs the size of the index)
+    /// is faster and leaves the same result.
+    /// </summary>
+    internal async Task<T> RemoveTextAsync<T>(int removed, Func<Task<T>> write, CancellationToken cancellationToken)
+    {
+        if (removed == 0 || !_options.SecureDelete || !_options.UseFts5 || Database.CurrentTransaction is null
+            || (long)removed * MergeInsteadOfRemoveShare < await VectorChunks.LongCountAsync(cancellationToken)
+            || !await HasFts5SecureDeleteAsync(cancellationToken))
+        {
+            return await write();
+        }
+
+        await Database.ExecuteSqlRawAsync(Fts5SecureDeleteOff, cancellationToken);
+        try
+        {
+            var result = await write();
+            await Database.ExecuteSqlRawAsync("INSERT INTO chunk_fts(chunk_fts) VALUES('optimize')", cancellationToken);
+            return result;
+        }
+        finally
+        {
+            // Also after a failure: a rollback restores the stored setting, not the one this connection has loaded.
+            await Database.ExecuteSqlRawAsync(Fts5SecureDeleteOn, CancellationToken.None);
+        }
+    }
+
+    /// <summary>One chunk in this many removed is where merging the index becomes the cheaper way.</summary>
+    private const int MergeInsteadOfRemoveShare = 40;
+
+    private const string Fts5SecureDeleteOn = "INSERT INTO chunk_fts(chunk_fts, rank) VALUES('secure-delete', 1)";
+    private const string Fts5SecureDeleteOff = "INSERT INTO chunk_fts(chunk_fts, rank) VALUES('secure-delete', 0)";
+
+    /// <summary>Whether there is a full-text index with the setting on; the index is optional.</summary>
+    private async Task<bool> HasFts5SecureDeleteAsync(CancellationToken cancellationToken)
+    {
+        if (!(await Database.SqlQueryRaw<int>("SELECT count(*) AS \"Value\" FROM sqlite_master WHERE name = 'chunk_fts_config'").ToListAsync(cancellationToken)).Contains(1))
+            return false;
+        return (await Database.SqlQueryRaw<int>("SELECT CAST(v AS INTEGER) AS \"Value\" FROM chunk_fts_config WHERE k = 'secure-delete'").ToListAsync(cancellationToken)).Contains(1);
+    }
+
+    /// <summary>
+    /// Makes the full-text index follow <see cref="SQLiteOptions.SecureDelete"/>. By default FTS5 records a deleted row with
+    /// a marker and keeps its words until segments happen to merge; <c>PRAGMA secure_delete</c> does not reach that. The
+    /// setting is stored in the index, so it is written only when it differs.
+    /// </summary>
+    private async Task ApplyFts5SecureDeleteAsync(System.Data.Common.DbConnection connection, CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT v FROM chunk_fts_config WHERE k = 'secure-delete'";
+        var current = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken) ?? 0, CultureInfo.InvariantCulture) != 0;
+        if (current == _options.SecureDelete)
+            return;
+
+        command.CommandText = _options.SecureDelete ? Fts5SecureDeleteOn : Fts5SecureDeleteOff;
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>
@@ -518,11 +604,7 @@ public partial class SQLiteVecDbContext : DbContext
             var vecTable = _options.GetVecTableName();
 
             // 먼저 기존 벡터 삭제 (존재하지 않아도 오류 없음)
-            var deleteSql = $"DELETE FROM {vecTable} WHERE chunk_id = {{0}}";
-            await Database.ExecuteSqlRawAsync(
-                deleteSql,
-                new object[] { chunkId },
-                cancellationToken);
+            await DeleteVectorRowAsync(vecTable, chunkId, cancellationToken);
 
             // 새 벡터 삽입
             var insertSql = $"INSERT INTO {vecTable} (chunk_id, embedding) VALUES ({{0}}, {{1}})";
@@ -537,6 +619,26 @@ public partial class SQLiteVecDbContext : DbContext
             throw;
         }
     }
+
+    /// <summary>
+    /// Deletes one vector from a vec0 table whose name the caller has checked. vec0 only marks the slot of a deleted vector
+    /// as unused and keeps its values, so with <see cref="SQLiteOptions.SecureDelete"/> the slot is zeroed first.
+    /// </summary>
+    /// <returns>The number of vectors deleted.</returns>
+    internal async Task<int> DeleteVectorRowAsync(string tableName, string chunkId, CancellationToken cancellationToken)
+    {
+        if (_options.SecureDelete)
+        {
+            var zeroSql = ZeroVectorSql(tableName) + " WHERE chunk_id = {0}";
+            await Database.ExecuteSqlRawAsync(zeroSql, [chunkId], cancellationToken);
+        }
+
+        var deleteSql = $"DELETE FROM {tableName} WHERE chunk_id = {{0}}";
+        return await Database.ExecuteSqlRawAsync(deleteSql, [chunkId], cancellationToken);
+    }
+
+    /// <summary>The statement, without its condition, that overwrites the vectors of a vec0 table with zeros.</summary>
+    internal static string ZeroVectorSql(string tableName) => $"UPDATE {tableName} SET embedding = zeroblob(length(embedding))";
 
     /// <summary>
     /// Delete a chunk's embedding from every known fingerprint vec0 table.
@@ -571,11 +673,7 @@ public partial class SQLiteVecDbContext : DbContext
             {
                 // tableName already passed IsValidFingerprintVecTableName inside the
                 // enumerator; safe to interpolate.
-                var deleteSql = $"DELETE FROM {tableName} WHERE chunk_id = {{0}}";
-                var affected = await Database.ExecuteSqlRawAsync(
-                    deleteSql,
-                    new object[] { chunkId },
-                    cancellationToken);
+                var affected = await DeleteVectorRowAsync(tableName, chunkId, cancellationToken);
 
                 if (affected > 0)
                     LogVecChunkDeleted(_logger, tableName, chunkId, affected);
@@ -604,9 +702,7 @@ public partial class SQLiteVecDbContext : DbContext
         {
             if (string.Equals(tableName, keepTable, StringComparison.Ordinal))
                 continue;
-            // tableName passed IsValidFingerprintVecTableName inside the enumerator; safe to interpolate.
-            var deleteSql = $"DELETE FROM {tableName} WHERE chunk_id = {{0}}";
-            await Database.ExecuteSqlRawAsync(deleteSql, new object[] { chunkId }, cancellationToken);
+            await DeleteVectorRowAsync(tableName, chunkId, cancellationToken);
         }
     }
 
@@ -636,8 +732,7 @@ public partial class SQLiteVecDbContext : DbContext
 
             var insertSql = $"INSERT INTO {tableName} (chunk_id, embedding) VALUES ({{0}}, {{1}})";
             await Database.ExecuteSqlRawAsync(insertSql, new object[] { newChunkId, stored[0] }, cancellationToken);
-            var deleteSql = $"DELETE FROM {tableName} WHERE chunk_id = {{0}}";
-            await Database.ExecuteSqlRawAsync(deleteSql, new object[] { oldChunkId }, cancellationToken);
+            await DeleteVectorRowAsync(tableName, oldChunkId, cancellationToken);
             moved = true;
         }
 
@@ -867,7 +962,7 @@ public partial class SQLiteVecDbContext : DbContext
         return ids;
     }
 
-    private static async Task<int> SweepOrphanRowsFromTableAsync(
+    private async Task<int> SweepOrphanRowsFromTableAsync(
         Microsoft.Data.Sqlite.SqliteConnection connection,
         string tableName,
         HashSet<string> liveChunkIds,
@@ -898,8 +993,18 @@ public partial class SQLiteVecDbContext : DbContext
         deleteCmd.Parameters.Add(idParam);
         await deleteCmd.PrepareAsync(cancellationToken);
 
+        using var zeroCmd = connection.CreateCommand();
+        zeroCmd.CommandText = ZeroVectorSql(tableName) + " WHERE chunk_id = $id";
+        var zeroId = zeroCmd.Parameters.Add("$id", Microsoft.Data.Sqlite.SqliteType.Text);
+
         foreach (var orphanId in orphanIds)
         {
+            if (_options.SecureDelete)
+            {
+                zeroId.Value = orphanId;
+                await zeroCmd.ExecuteNonQueryAsync(cancellationToken);
+            }
+
             idParam.Value = orphanId;
             removed += await deleteCmd.ExecuteNonQueryAsync(cancellationToken);
         }

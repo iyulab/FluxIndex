@@ -36,6 +36,7 @@ public sealed class ConnectionPragmaTests : IDisposable
         o.Synchronous = SynchronousMode.Full;
         o.TempStore = TempStoreMode.File;
         o.WalAutocheckpoint = 777;
+        o.SecureDelete = false;
     }
 
     private static async Task<long> ReadAsync(DbConnection connection, string pragma)
@@ -52,6 +53,7 @@ public sealed class ConnectionPragmaTests : IDisposable
         (await ReadAsync(connection, "synchronous")).Should().Be(2, "FULL");
         (await ReadAsync(connection, "temp_store")).Should().Be(1, "FILE");
         (await ReadAsync(connection, "wal_autocheckpoint")).Should().Be(777);
+        (await ReadAsync(connection, "secure_delete")).Should().Be(0);
     }
 
     [Fact]
@@ -104,6 +106,7 @@ public sealed class ConnectionPragmaTests : IDisposable
 
         await using var connection = await OpenAsync(keyword);
         (await ReadAsync(connection, "busy_timeout")).Should().NotBe(1234, "no store options were given");
+        (await ReadAsync(connection, "secure_delete")).Should().Be(1);
     }
 
     private static async Task<DbConnection> OpenAsync(SQLiteKeywordSearchService service)

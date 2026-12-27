@@ -392,6 +392,26 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             try
             {
                 const int idsPerQuery = 500;
+                var removed = 0;
+                if (_options.SecureDelete)
+                {
+                    foreach (var slice in replaced.Chunk(idsPerQuery).Select(slice => slice.ToList()))
+                        removed += await context.VectorChunks.CountAsync(c => slice.Contains(c.DocumentId), cancellationToken);
+                }
+
+                var ids = await context.RemoveTextAsync(removed, ReplaceAsync, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return ids;
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw;
+            }
+
+            async Task<List<string>> ReplaceAsync()
+            {
+                const int idsPerQuery = 500;
                 for (var offset = 0; offset < replaced.Count; offset += idsPerQuery)
                 {
                     var slice = replaced.Skip(offset).Take(idsPerQuery).ToList();
@@ -410,17 +430,9 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
                         .ExecuteDeleteAsync(cancellationToken);
                 }
 
-                var ids = chunks.Count == 0
+                return chunks.Count == 0
                     ? new List<string>()
                     : await WriteChunksAsync(context, chunks, cancellationToken);
-
-                await transaction.CommitAsync(cancellationToken);
-                return ids;
-            }
-            catch
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                throw;
             }
         }
         finally
@@ -434,6 +446,33 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
     /// replaced. The caller holds the write lock and commits.
     /// </summary>
     private async Task<List<string>> WriteChunksAsync(SQLiteVecDbContext context, IReadOnlyList<DocumentChunk> chunkList, CancellationToken cancellationToken)
+    {
+        var replacedTexts = _options.SecureDelete ? await CountReplacedTextsAsync(context, chunkList, cancellationToken) : 0;
+        return await context.RemoveTextAsync(
+            replacedTexts, () => WriteChunkRowsAsync(context, chunkList, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>How many of <paramref name="chunkList"/> are stored already with another text.</summary>
+    private static async Task<int> CountReplacedTextsAsync(SQLiteVecDbContext context, IReadOnlyList<DocumentChunk> chunkList, CancellationToken cancellationToken)
+    {
+        var texts = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var chunk in chunkList)
+            texts[chunk.EnsureId()] = chunk.Content;
+
+        var count = 0;
+        foreach (var slice in texts.Keys.Chunk(500).Select(slice => slice.ToList()))
+        {
+            var stored = await context.VectorChunks
+                .Where(c => slice.Contains(c.Id))
+                .Select(c => new { c.Id, c.Content })
+                .ToListAsync(cancellationToken);
+            count += stored.Count(c => !string.Equals(texts[c.Id], c.Content, StringComparison.Ordinal));
+        }
+
+        return count;
+    }
+
+    private async Task<List<string>> WriteChunkRowsAsync(SQLiteVecDbContext context, IReadOnlyList<DocumentChunk> chunkList, CancellationToken cancellationToken)
     {
         await ThrowIfSwitchedAwayAsync(context, cancellationToken);
         var ids = new List<string>(chunkList.Count);
@@ -1970,6 +2009,13 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
                     {
                         var clearSql = $"DELETE FROM {_options.GetVecTableName()}";
                         await context.Database.ExecuteSqlRawAsync(clearSql, cancellationToken);
+                        if (_options.SecureDelete)
+                        {
+                            // Deleting only marks the slots as unused; every one of them is now, so all are zeroed at once.
+                            var zeroSql = $"UPDATE {_options.GetVecTableName()}_vector_chunks00 SET vectors = zeroblob(length(vectors))";
+                            await context.Database.ExecuteSqlRawAsync(zeroSql, cancellationToken);
+                        }
+
                         await EnsureVectorSpaceTableAsync(context, cancellationToken);
                         await context.Database.ExecuteSqlAsync(
                             $"DELETE FROM fluxindex_vector_space WHERE fingerprint = {_options.EmbeddingFingerprint}", cancellationToken);

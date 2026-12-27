@@ -91,7 +91,7 @@ public sealed class SQLiteKeywordSearchService : RelationalKeywordSearchService
     /// <inheritdoc />
     /// <remarks>
     /// Built from store options, every connection gets their per-connection PRAGMAs (<c>busy_timeout</c>, <c>synchronous</c>,
-    /// ...). Built from a bare connection string, a file in WAL mode gets <c>synchronous=NORMAL</c> on each connection — the setting the sqlite-vec store applies to
+    /// ...). Built from a bare connection string, every connection overwrites what it deletes (<c>secure_delete</c>), and a file in WAL mode gets <c>synchronous=NORMAL</c> on each connection — the setting the sqlite-vec store applies to
     /// the same file. With the default (<c>FULL</c>) every commit waits for a sync of the log, which made indexing one
     /// document at a time cost about 2 ms per document in this index alone. In WAL mode <c>NORMAL</c> keeps the database
     /// consistent through a crash of the application; a power loss can drop the last commits. A file in another journal
@@ -109,6 +109,8 @@ public sealed class SQLiteKeywordSearchService : RelationalKeywordSearchService
             return;
 
         await using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA secure_delete=ON";
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         if (!_walConfirmed)
         {
             command.CommandText = "PRAGMA journal_mode";

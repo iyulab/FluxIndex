@@ -186,6 +186,13 @@ Builder `Use*` + the package's `Add*Storage()` (`Build()` throws if one is missi
 (vector store and PostgreSQL semantic cache) is the size of the bound embedding service; plain DI takes it from
 `PostgreSQLOptions.EmbeddingDimensions` (default 1536).
 
+**Deleted text on SQLite.** A delete or a replace overwrites the text, the words in the keyword and full-text indexes and
+the vector it removes (`SQLiteOptions.SecureDelete`, on by default; `false` makes small deletes on sqlite-vec faster and leaves
+the text readable in the file). Two things are left to the application, because they take time: `SQLiteMaintenance.CheckpointAsync(connectionString)`
+empties the `-wal` file, where recent pages stay until SQLite reuses it, and `SQLiteMaintenance.PurgeDeletedContentAsync(connectionString)`
+rewrites a database once to remove what versions before 0.118 left in it. Both cover everything in that file; the entity graph
+of `UseSQLite` has a file of its own (`<name>-entitygraph.db`).
+
 ## Redis cache
 
 Builder `UseRedisCache(connection)` **plus** `AddRedisStorage()`; plain DI `AddRedisCacheStore` /
