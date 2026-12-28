@@ -104,8 +104,9 @@ public class LMSupplyRerankerServiceTests
         results[0].Id.Should().Be("1");
     }
 
+    // LMSupply cuts a candidate its model cannot read whole, with the model's own tokenizer, so this adapter must not.
     [Fact]
-    public async Task RerankAsync_SendsTheWholeCandidate_AndCutsOnlyWhenTheModelRefusesIt()
+    public async Task RerankAsync_SendsTheWholeCandidate_Once()
     {
         var sent = new List<int[]>();
         var model = Substitute.For<IRerankerModel>();
@@ -114,48 +115,14 @@ public class LMSupplyRerankerServiceTests
             {
                 var documents = call.Arg<IEnumerable<string>>().ToList();
                 sent.Add(documents.Select(d => d.Length).ToArray());
-                if (documents.Any(d => d.Length > 512))
-                    throw new global::LMSupply.Exceptions.ContextLengthExceededException(617, 512);
-                return new List<RankedResult> { new(1, 0.9f, documents[1]), new(0, 0.1f, documents[0]) };
+                return new List<RankedResult> { new(0, 0.9f, documents[0]) };
             });
         var service = new LMSupplyRerankerService(model, Substitute.For<ILogger<LMSupplyRerankerService>>());
-        var candidates = new List<RetrievalCandidate>
-        {
-            new() { Id = "long", Content = new string('a', 3_000), InitialRank = 1 },
-            new() { Id = "short", Content = "short", InitialRank = 2 },
-        };
+        var candidates = new List<RetrievalCandidate> { new() { Id = "long", Content = new string('a', 30_000), InitialRank = 1 } };
 
-        var results = (await service.RerankAsync("query", candidates, cancellationToken: TestContext.Current.CancellationToken)).ToList();
+        await service.RerankAsync("query", candidates, cancellationToken: TestContext.Current.CancellationToken);
 
-        results.Select(r => r.Id).Should().Equal("short", "long");
-        results[1].Content.Should().HaveLength(3_000, "only what the model reads is cut");
-        sent.Should().HaveCount(2);
-        sent[0].Should().Equal(3_000, 5);
-        sent[1][0].Should().BeLessThan(512);
-        sent[1][1].Should().Be(5);
-    }
-
-    [Fact]
-    public async Task RerankAsync_KeepsCutting_WhenACharacterTakesSeveralTokens_AndGivesUpOnAQueryThatFillsTheContext()
-    {
-        const int TokensPerCharacter = 3;
-        var model = Substitute.For<IRerankerModel>();
-        model.RerankAsync(Arg.Any<string>(), Arg.Any<IEnumerable<string>>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var documents = call.Arg<IEnumerable<string>>().ToList();
-                var tokens = TokensPerCharacter * (call.Arg<string>().Length + documents.Max(d => d.Length));
-                return tokens <= 512
-                    ? new List<RankedResult> { new(0, 0.9f, documents[0]) }
-                    : throw new global::LMSupply.Exceptions.ContextLengthExceededException(tokens, 512);
-            });
-        var service = new LMSupplyRerankerService(model, Substitute.For<ILogger<LMSupplyRerankerService>>());
-        var candidates = new List<RetrievalCandidate> { new() { Id = "long", Content = new string('a', 3_000), InitialRank = 1 } };
-
-        (await service.RerankAsync("query", candidates, cancellationToken: TestContext.Current.CancellationToken)).Should().ContainSingle();
-
-        var act = () => service.RerankAsync(new string('q', 600), candidates, cancellationToken: TestContext.Current.CancellationToken);
-        await act.Should().ThrowAsync<global::LMSupply.Exceptions.ContextLengthExceededException>();
+        sent.Should().ContainSingle().Which.Should().Equal(30_000);
     }
 
     [Fact]
