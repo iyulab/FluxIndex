@@ -17,6 +17,14 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 - **`ITextAnalyzer.AnalyzeQuery`** gives the terms of a question with their weights (`QueryTerm`). An analyzer that does not implement it weighs every term 1;
   one that wraps `CjkBigramTextAnalyzer` has to pass the call on to keep the weights.
 
+### Fixed
+- **A local reranker model reads as much of a long passage as it can.** A passage over the model's limit was cut by characters and the whole list was scored
+  again, the other passages cut to the same length with it. LMSupply 0.146.0 cuts only the passage that is too long, counted in tokens, and a GGUF reranker
+  reads up to 8,192 tokens instead of 512. Scores of long passages change.
+
+### Dependencies
+- `LMSupply.Embedder`, `LMSupply.Generator`, `LMSupply.Reranker` 0.145.0 -> 0.146.0.
+
 ## [0.118.0] - 2026-12-28
 
 ### Added
