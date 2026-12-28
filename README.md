@@ -6,6 +6,8 @@
 
 **RAG library for .NET 10.0** - Build semantic search and retrieval systems with vector + keyword hybrid search.
 
+Background article: [Finding by meaning and by words, to choose what an AI answers from](https://research.iyulab.com/en/technology/fluxindex/) ([한국어](https://research.iyulab.com/technology/fluxindex/))
+
 ## Key Features
 
 Each line: what it does and how to reach it. The link goes to the details in [docs/FEATURES.md](docs/FEATURES.md).
