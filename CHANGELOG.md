@@ -5,6 +5,18 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Breaking by observation: a Korean question is weighed by its words, and a number in it counts.** The default analyzer cuts a word into pairs of
+  characters, and each pair counted in full: in `A-1234가 뜨면 어떻게 하나요` the words around the number outweighed it, and the passage with the number was
+  not found. The pairs of a word now count 1/√n each, and beside Korean, Japanese or Chinese a term with a digit counts three times. Keyword scores of such
+  questions change, so a `MinScore` chosen on them has to be looked at again; questions in Latin script score as before. The index stays as it is.
+
+### Added
+- **`ITextAnalyzer.AnalyzeQuery`** gives the terms of a question with their weights (`QueryTerm`). An analyzer that does not implement it weighs every term 1;
+  one that wraps `CjkBigramTextAnalyzer` has to pass the call on to keep the weights.
+
 ## [0.118.0] - 2026-12-28
 
 ### Added

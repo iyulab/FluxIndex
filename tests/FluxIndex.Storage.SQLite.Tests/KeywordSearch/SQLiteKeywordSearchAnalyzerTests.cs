@@ -38,6 +38,25 @@ public class SQLiteKeywordSearchAnalyzerTests : IDisposable
         hits.Should().BeEmpty("WordTextAnalyzer keeps every whitespace-delimited word as one term");
     }
 
+    [Theory]
+    [InlineData("A-1234가 뜨면 어떻게 하나요")]
+    [InlineData("A-1234 처리 절차를 설명해 주세요")]
+    public async Task Default_ANumberInAKoreanQuestion_OutweighsTheWordsAroundIt(string question)
+    {
+        using var service = Create(analyzer: null);
+        await service.IndexChunksAsync(
+            [
+                Chunk("number", "냉각수 압력이 낮으면 경보 A-1234 표시등이 켜지고 펌프가 멈춘다"),
+                .. Enumerable.Range(0, 10).Select(i => Chunk($"words{i}", "어떻게 하나요 라고 묻는 고객에게 처리 절차를 설명해 주세요")),
+                .. Enumerable.Range(0, 30).Select(i => Chunk($"other{i}", $"보관 창고 {i} 구역의 재고 목록과 담당 부서")),
+            ],
+            TestContext.Current.CancellationToken);
+
+        var hits = await service.SearchAsync(question, cancellationToken: TestContext.Current.CancellationToken);
+
+        hits[0].Chunk.DocumentId.Should().Be("number");
+    }
+
     [Fact]
     public async Task Default_BareKoreanStem_MatchesItsInflectedForm()
     {
@@ -70,6 +89,7 @@ public class SQLiteKeywordSearchAnalyzerTests : IDisposable
         // query with another and never learn why nothing matches. Prove it is one instance.
         var analyzer = Substitute.For<ITextAnalyzer>();
         analyzer.Identity.Returns("test/1");
+        analyzer.AnalyzeQuery(Arg.Any<string>()).Returns(ci => analyzer.Tokenize(ci.Arg<string>()).Select(t => new QueryTerm(t)));
         analyzer.Tokenize(Arg.Any<string>()).Returns(ci => WordTextAnalyzer.Instance.Tokenize(ci.Arg<string>()));
         using var service = Create(analyzer);
 

@@ -366,7 +366,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
         options ??= new KeywordSearchOptions();
 
-        var terms = Tokenize(query).ToList();
+        var terms = Analyzer.AnalyzeQuery(query).ToList();
         if (terms.Count == 0)
             return [];
 
@@ -404,13 +404,13 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                 return [];
         }
 
-        foreach (var term in terms)
+        foreach (var (term, weight) in terms)
         {
             var (termId, documentFrequency) = await TryGetTermAsync(connection, term, cancellationToken).ConfigureAwait(false);
             if (termId is null)
                 continue;
 
-            var idf = ComputeIdf(totalDocs, documentFrequency);
+            var idf = ComputeIdf(totalDocs, documentFrequency) * weight;
             var testHere = acceptedChunks is not null && (longValueList || documentFrequency <= acceptedChunks.Count);
             var sqlFilter = testHere ? null : metadataFilter;
 
@@ -462,7 +462,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                     var fieldLength = fieldReader.GetInt32(3);
                     var documentLength = fieldReader.GetInt32(4);
 
-                    var weight = FieldWeight(field);
+                    var fieldWeight = FieldWeight(field);
                     var averageLength = fieldAverageLengths.GetValueOrDefault(field);
                     var lengthNorm = averageLength > 0
                         ? 1 - options.B + options.B * (fieldLength / averageLength)
@@ -474,7 +474,7 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                         evidence[chunkId] = chunkEvidence;
                     }
 
-                    chunkEvidence.FieldContribution += weight * fieldTf / lengthNorm;
+                    chunkEvidence.FieldContribution += fieldWeight * fieldTf / lengthNorm;
                     chunkEvidence.FieldTf += fieldTf;
                 }
             }

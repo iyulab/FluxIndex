@@ -12,9 +12,9 @@ namespace FluxIndex.Core.Application.Services.KeywordSearch;
 /// </summary>
 /// <remarks>
 /// This is the recall-first baseline that needs no morphological analyzer. It over-generates
-/// (bigrams that cross a morpheme boundary are indexed too), which BM25's IDF weighting tolerates
-/// well in practice; a consumer that wants linguistic precision plugs in a real tokenizer through
-/// <see cref="ITextAnalyzer"/>. The keyword index's default since 0.93.0 (it was opt-in before).
+/// (bigrams that cross a morpheme boundary are indexed too). In a question that counts one word several
+/// times, so <see cref="AnalyzeQuery"/> weighs the bigrams of a word down. A consumer that wants linguistic
+/// precision plugs in a real tokenizer through <see cref="ITextAnalyzer"/>. The keyword index's default since 0.93.0 (it was opt-in before).
 /// Scans by Unicode scalar, not UTF-16 code unit, so a supplementary-plane ideograph is one
 /// character and is never split into the halves of its surrogate pair.
 /// </remarks>
@@ -38,40 +38,68 @@ public sealed class CjkBigramTextAnalyzer : ITextAnalyzer
         return false;
     }
 
+    /// <summary>
+    /// How much a term with a digit counts in a question that also holds Korean, Japanese or Chinese. One such term stands for
+    /// a whole number or code, against several bigrams for every word around it.
+    /// </summary>
+    internal const double NumberWeight = 3;
+
     /// <inheritdoc />
-    public IEnumerable<string> Tokenize(string text)
+    public IEnumerable<string> Tokenize(string text) => SplitRuns(text).SelectMany(run => EmitRun(run.Scalars, run.IsCjk));
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A run of n bigrams is one word's evidence seen n times over, so each counts 1/√n. In a question that holds such runs a
+    /// term with a digit counts <see cref="NumberWeight"/>: «A-1234가 뜨면 어떻게 하나요» has to find the passage with that number,
+    /// not one that says «어떻게 하나요». A question in Latin script alone has no weights.
+    /// </remarks>
+    public IEnumerable<QueryTerm> AnalyzeQuery(string query)
+    {
+        var runs = SplitRuns(query).ToList();
+        var mixed = runs.Exists(run => run.IsCjk);
+
+        foreach (var (scalars, isCjk) in runs)
+        {
+            var terms = EmitRun(scalars, isCjk);
+            var weight = isCjk ? 1 / Math.Sqrt(terms.Length)
+                : mixed && scalars.Exists(s => Rune.IsDigit(Rune.GetRuneAt(s, 0))) ? NumberWeight
+                : 1;
+
+            foreach (var term in terms)
+                yield return new QueryTerm(term, weight);
+        }
+    }
+
+    /// <summary>
+    /// The maximal sequences of word scalars of one script class (CJK or not); a separator or a script change ends one.
+    /// </summary>
+    private static IEnumerable<(List<string> Scalars, bool IsCjk)> SplitRuns(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
             yield break;
 
-        // One pass over scalars: a run is a maximal sequence of word scalars of one script class
-        // (CJK or not). A separator or a script change ends the run; each run is emitted by its
-        // script's rule.
         var run = new List<string>();
         var runIsCjk = false;
 
         foreach (var rune in text.ToLowerInvariant().EnumerateRunes())
         {
             var isWord = Rune.IsLetterOrDigit(rune) || rune.Value == '_';
-            if (!isWord)
+            var cjk = isWord && IsCjk(rune);
+            if (run.Count > 0 && (!isWord || cjk != runIsCjk))
             {
-                foreach (var term in EmitRun(run, runIsCjk)) yield return term;
-                run.Clear();
-                continue;
+                yield return (run, runIsCjk);
+                run = [];
             }
 
-            var cjk = IsCjk(rune);
-            if (run.Count > 0 && cjk != runIsCjk)
-            {
-                foreach (var term in EmitRun(run, runIsCjk)) yield return term;
-                run.Clear();
-            }
+            if (!isWord)
+                continue;
 
             runIsCjk = cjk;
             run.Add(rune.ToString());
         }
 
-        foreach (var term in EmitRun(run, runIsCjk)) yield return term;
+        if (run.Count > 0)
+            yield return (run, runIsCjk);
     }
 
     private static string[] EmitRun(List<string> run, bool cjk)

@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Services.KeywordSearch;
 using Xunit;
 
@@ -87,4 +88,31 @@ public class TextAnalyzerTests
         var ideograph = char.ConvertFromUtf32(0x20000);
         CjkBigramTextAnalyzer.Instance.Tokenize(ideograph + "字").Should().Equal(ideograph + "字");
     }
+
+    [Theory]
+    [InlineData("A-1234가 뜨면 어떻게 하나요")]
+    [InlineData("iso27001인증서 東京都 The Budget")]
+    [InlineData("What is A-1234?")]
+    [InlineData("  ")]
+    public void AnalyzeQuery_GivesTheTermsOfTokenize(string query)
+    {
+        CjkBigramTextAnalyzer.Instance.AnalyzeQuery(query).Select(t => t.Term)
+            .Should().Equal(CjkBigramTextAnalyzer.Instance.Tokenize(query));
+        ((ITextAnalyzer)WordTextAnalyzer.Instance).AnalyzeQuery(query)
+            .Should().Equal(WordTextAnalyzer.Instance.Tokenize(query).Select(t => new QueryTerm(t)));
+    }
+
+    [Fact]
+    public void AnalyzeQuery_CountsTheBigramsOfAWordTogether_AndANumberAmongThemMore()
+    {
+        var terms = CjkBigramTextAnalyzer.Instance.AnalyzeQuery("서버실 A-1234 오류 log").ToList();
+
+        terms.Should().Equal(
+            new QueryTerm("서버", 1 / Math.Sqrt(2)), new QueryTerm("버실", 1 / Math.Sqrt(2)),
+            new QueryTerm("1234", CjkBigramTextAnalyzer.NumberWeight), new QueryTerm("오류"), new QueryTerm("log"));
+    }
+
+    [Fact]
+    public void AnalyzeQuery_WithoutCjk_WeighsNothing() =>
+        CjkBigramTextAnalyzer.Instance.AnalyzeQuery("clear error 1234").Should().OnlyContain(t => t.Weight == 1);
 }

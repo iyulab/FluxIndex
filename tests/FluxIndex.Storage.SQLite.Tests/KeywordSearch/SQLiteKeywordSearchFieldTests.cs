@@ -96,6 +96,7 @@ public sealed class SQLiteKeywordSearchFieldTests : KeywordSearchFieldContractSu
     {
         var analyzer = Substitute.For<ITextAnalyzer>();
         analyzer.Identity.Returns("test/1");
+        analyzer.AnalyzeQuery(Arg.Any<string>()).Returns(ci => analyzer.Tokenize(ci.Arg<string>()).Select(t => new QueryTerm(t)));
         analyzer.Tokenize(Arg.Any<string>()).Returns(ci => WordTextAnalyzer.Instance.Tokenize(ci.Arg<string>()));
         using var service = Create(NewPath(), fields: null, analyzer);
 

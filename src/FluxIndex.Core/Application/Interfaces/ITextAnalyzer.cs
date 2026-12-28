@@ -34,4 +34,17 @@ public interface ITextAnalyzer
     /// stores (the default lower-cases). Returns nothing for null, empty or whitespace input.
     /// </summary>
     IEnumerable<string> Tokenize(string text);
+
+    /// <summary>
+    /// Produces the terms of a search question, each with how much its match counts. The terms have to be those
+    /// <see cref="Tokenize"/> gives for the same text; only the weights are this method's own, so changing them needs no new
+    /// <see cref="Identity"/> and no new index. By default every term counts 1. An analyzer that wraps another one passes the
+    /// call on, or the weights of the inner one are lost.
+    /// </summary>
+    IEnumerable<QueryTerm> AnalyzeQuery(string query) => Tokenize(query).Select(term => new QueryTerm(term));
 }
+
+/// <summary>A term of a search question.</summary>
+/// <param name="Term">The term as the index stores it.</param>
+/// <param name="Weight">What the term's BM25 score is multiplied by; 1 leaves it as it is. Must be positive and finite.</param>
+public readonly record struct QueryTerm(string Term, double Weight = 1.0);
