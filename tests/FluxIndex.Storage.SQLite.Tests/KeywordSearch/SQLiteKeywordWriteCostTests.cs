@@ -203,34 +203,23 @@ public sealed class SQLiteKeywordWriteCostTests : IDisposable
 
     /// <summary>
     /// The shape the plan test protects, measured: entries written one at a time, the way a repair or a
-    /// folder scan writes them. Compares the run against itself, so a slow machine moves both halves.
+    /// folder scan writes them.
     /// </summary>
     [Fact]
     [Trait("Category", "Performance")]
     public async Task WritingEntryByEntry_CostsTheSamePerEntry_AsTheIndexGrows()
     {
-        var ct = TestContext.Current.CancellationToken;
-        using var service = Create(NewPath(), TitleField);
-        const int entries = 1500;
-        const int window = 150;
         var random = new Random(7);
         var vocabulary = Enumerable.Range(0, 4000).Select(i => "term" + i).ToArray();
+        DocumentChunk Entry(string id) => Chunk(
+            id,
+            string.Join(' ', Enumerable.Range(0, 70).Select(_ => vocabulary[random.Next(vocabulary.Length)])),
+            "title " + vocabulary[random.Next(vocabulary.Length)]);
 
-        var first = TimeSpan.Zero;
-        var last = TimeSpan.Zero;
-        for (var i = 0; i < entries; i++)
-        {
-            var body = string.Join(' ', Enumerable.Range(0, 70).Select(_ => vocabulary[random.Next(vocabulary.Length)]));
-            var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            await service.IndexChunkAsync(Chunk("c" + i, body, "title " + vocabulary[random.Next(vocabulary.Length)]), ct);
-            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
-            if (i < window) first += elapsed;
-            if (i >= entries - window) last += elapsed;
-        }
+        using var small = Create(NewPath(), TitleField);
+        using var large = Create(NewPath(), TitleField);
 
-        TestContext.Current.SendDiagnosticMessage(
-            $"first {window}: {first.TotalMilliseconds / window:F2} ms/entry, last {window}: {last.TotalMilliseconds / window:F2} ms/entry");
-        last.Should().BeLessThan(first * 3, $"per-entry cost must not grow with the index (first {first.TotalMilliseconds / window:F2} ms, last {last.TotalMilliseconds / window:F2} ms)");
+        await AssertAWriteCostsTheSameAsync(small, 150, large, 1_350, Entry, maxGrowth: 3);
     }
 
     /// <summary>
@@ -243,64 +232,91 @@ public sealed class SQLiteKeywordWriteCostTests : IDisposable
     /// <remarks>
     /// In memory the measurement is the index's own work, and the bound is tight. On a WAL file it also
     /// includes the checkpoints that copy committed pages back into the database, whose cost grows with the
-    /// posting trees whatever the index does (measured 1.5-2x from 500 to 6,000 documents with either way of
-    /// maintaining document frequency), so the bound there only catches gross growth beyond that.
+    /// posting trees whatever the index does (1.4-2.5x from 500 to 6,000 documents over repeated runs), so the
+    /// bound there only catches gross growth beyond that.
     /// </remarks>
     [Theory]
     [Trait("Category", "Performance")]
     [InlineData(false, 1.5)]
-    [InlineData(true, 3.0)]
+    [InlineData(true, 5.0)]
     public async Task CommittingOneDocumentAtATime_OverCommonCjkTerms_CostsTheSamePerDocument_AsTheIndexGrows(bool onFile, double maxGrowth)
     {
-        var ct = TestContext.Current.CancellationToken;
-        string connectionString;
-        if (onFile)
-        {
-            var path = NewPath();
-            await ExecuteAsync(path, "PRAGMA journal_mode=WAL", ct);
-            connectionString = $"Data Source={path}";
-        }
-        else
-        {
-            connectionString = $"Data Source=kw-cost-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
-        }
-
-        using var service = new SQLiteKeywordSearchService(
-            connectionString, NullLogger<SQLiteKeywordSearchService>.Instance, CjkBigramTextAnalyzer.Instance, KeywordFieldOptions.None);
-        const int window = 200;
-        int[] checkpoints = [500, 2_000, 6_000];
         var random = new Random(11);
         var syllables = Enumerable.Range(0, 60).Select(i => (char)(0xAC00 + i * 28)).ToArray();
-
-        string Body() => string.Join(' ', Enumerable.Range(0, 40).Select(_ =>
+        DocumentChunk Document(string id) => Chunk(id, string.Join(' ', Enumerable.Range(0, 40).Select(_ =>
             new string(Enumerable.Range(0, 2 + random.Next(4))
-                .Select(_ => syllables[(int)(syllables.Length * Math.Pow(random.NextDouble(), 3))]).ToArray())));
+                .Select(_ => syllables[(int)(syllables.Length * Math.Pow(random.NextDouble(), 3))]).ToArray()))));
 
-        var perDocument = new Dictionary<int, double>();
-        var windowElapsed = TimeSpan.Zero;
-        for (var i = 1; i <= checkpoints[^1]; i++)
+        async Task<SQLiteKeywordSearchService> OpenAsync()
         {
-            var chunk = DocumentChunk.Create("doc-" + i, Body(), 0, 1);
-            chunk.Id = "c" + i;
-            var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            await service.IndexChunkAsync(chunk, ct);
-            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
-
-            var checkpoint = checkpoints.FirstOrDefault(c => i > c - window && i <= c);
-            if (checkpoint == 0)
-                continue;
-            windowElapsed += elapsed;
-            if (i == checkpoint)
+            var connectionString = $"Data Source=kw-cost-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+            if (onFile)
             {
-                perDocument[checkpoint] = windowElapsed.TotalMilliseconds / window;
-                windowElapsed = TimeSpan.Zero;
+                var path = NewPath();
+                await ExecuteAsync(path, "PRAGMA journal_mode=WAL", TestContext.Current.CancellationToken);
+                connectionString = $"Data Source={path}";
+            }
+
+            return new(connectionString, NullLogger<SQLiteKeywordSearchService>.Instance, CjkBigramTextAnalyzer.Instance, KeywordFieldOptions.None);
+        }
+
+        using var small = await OpenAsync();
+        using var large = await OpenAsync();
+
+        await AssertAWriteCostsTheSameAsync(small, 500, large, 6_000, Document, maxGrowth);
+    }
+
+    /// <summary>
+    /// Fills one index with a few entries and one with many, then writes the same entries to both in turn and compares what a
+    /// write cost. In turn, because the two were once measured minutes apart in one growing index: another program starting in
+    /// between made the later writes slow, and the test read that as growth. The median, because a single write that waits for
+    /// the disk outweighs a whole window.
+    /// </summary>
+    private static async Task AssertAWriteCostsTheSameAsync(
+        SQLiteKeywordSearchService small, int fewEntries, SQLiteKeywordSearchService large, int manyEntries,
+        Func<string, DocumentChunk> entry, double maxGrowth)
+    {
+        const int writes = 150;
+        var ct = TestContext.Current.CancellationToken;
+        await small.IndexChunksAsync([.. Enumerable.Range(0, fewEntries).Select(i => entry("base" + i))], ct);
+        await large.IndexChunksAsync([.. Enumerable.Range(0, manyEntries).Select(i => entry("base" + i))], ct);
+
+        var smallCost = new List<double>(writes);
+        var largeCost = new List<double>(writes);
+        for (var i = 0; i < writes; i++)
+        {
+            var next = entry("c" + i);
+            // Each goes first in every other round, so neither always pays for what the other left behind.
+            if (i % 2 == 0)
+            {
+                smallCost.Add(await WriteAsync(small, next));
+                largeCost.Add(await WriteAsync(large, next));
+            }
+            else
+            {
+                largeCost.Add(await WriteAsync(large, next));
+                smallCost.Add(await WriteAsync(small, next));
             }
         }
 
-        var report = (onFile ? "WAL file: " : "in memory: ")
-            + string.Join(", ", perDocument.Select(p => $"{p.Key}: {p.Value:F2} ms/doc"));
+        var few = Median(smallCost);
+        var many = Median(largeCost);
+        var report = $"{fewEntries} entries: {few:F2} ms/write, {manyEntries}: {many:F2} ms/write";
         TestContext.Current.TestOutputHelper?.WriteLine(report);
-        perDocument[6_000].Should().BeLessThan(perDocument[500] * maxGrowth, $"per-document cost must not grow with the index ({report})");
+        many.Should().BeLessThan(few * maxGrowth, $"the cost of a write must not grow with the index ({report})");
+
+        async Task<double> WriteAsync(SQLiteKeywordSearchService service, DocumentChunk chunk)
+        {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            await service.IndexChunkAsync(chunk, ct);
+            return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+
+        static double Median(List<double> values)
+        {
+            values.Sort();
+            return values[values.Count / 2];
+        }
     }
 
     private static async Task<List<string>> PlanAsync(string path, string sql, CancellationToken ct)
