@@ -140,7 +140,7 @@ FluxImprover is a **quality enhancement library** that complements FluxIndex's i
 | **ChunkEnrichmentService** | LLM-based chunk enrichment | Summaries, keywords generation |
 | **QAGenerationService** | Q&A pair generation | Training data, evaluation sets |
 | **RAGEvaluationService** | RAG pipeline evaluation | Answerability, Faithfulness, Relevancy |
-| **ChunkFilteringService** | 3-stage LLM filtering | Initial → Self-Reflection → Critic |
+| **ChunkFilteringService** | LLM chunk filtering | The model rates each chunk against the query |
 
 **Integration Pattern**:
 ```csharp

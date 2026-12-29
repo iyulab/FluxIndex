@@ -193,15 +193,21 @@ public sealed class RAGEvaluationResult
     public required MetricResult Relevancy { get; init; }
 
     /// <summary>
-    /// Calculates an overall score as the average of all metrics.
+    /// The average of the metrics that were evaluated, or null when none was. A metric without a score (the model's reply could
+    /// not be read, or an input was empty) is left out, not counted as 0; <see cref="IsEvaluated"/> says whether all three are in it.
     /// </summary>
-    public double OverallScore => (Answerability.Score + Faithfulness.Score + Relevancy.Score) / 3.0;
+    public double? OverallScore => new[] { Answerability.Score, Faithfulness.Score, Relevancy.Score }.Average();
+
+    /// <summary>
+    /// Whether all three metrics have a score.
+    /// </summary>
+    public bool IsEvaluated => Answerability.IsEvaluated && Faithfulness.IsEvaluated && Relevancy.IsEvaluated;
 
     /// <summary>
     /// Indicates if the RAG response passes minimum quality thresholds.
     /// </summary>
     /// <param name="minimumScore">Minimum acceptable score (0.0 - 1.0).</param>
-    /// <returns>True if all metrics meet the minimum threshold.</returns>
+    /// <returns>True if all metrics meet the minimum threshold. A metric that was not evaluated does not.</returns>
     public bool PassesThreshold(double minimumScore = 0.7)
     {
         return Answerability.Score >= minimumScore

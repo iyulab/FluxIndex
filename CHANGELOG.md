@@ -13,6 +13,13 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
   not found. The pairs of a word now count 1/√n each, and beside Korean, Japanese or Chinese a term with a digit counts three times. Keyword scores of such
   questions change, so a `MinScore` chosen on them has to be looked at again; questions in Latin script score as before. The index stays as it is.
 
+- **Breaking: `ChunkAssessmentResult` carries one `Score`, with `ScoreSource` (the model, or text rules) and `ModelFailure`** (`FluxIndex.Integrations.FluxImprover`).
+  FluxImprover 0.27.0 has no self-reflection and critic stages any more; they never called a model. Migration: read `Score` instead of `InitialScore`,
+  `ReflectionScore`, `CriticScore` and `FinalScore`; `Confidence`, `Suggestions` and `Reasoning` have no successor. A bar tuned on the old scores has to be set anew.
+- **Breaking: `RAGEvaluationResult.OverallScore` is `double?`**: the average of the metrics that were judged, `null` when none was. A metric the model did not
+  judge counted as 0. `IsEvaluated` says whether all three are in it; `PassesThreshold` is false when one is missing. Migration: leave results with
+  `IsEvaluated == false` out of an average over a test set, or ask again.
+
 ### Added
 - **`ITextAnalyzer.AnalyzeQuery`** gives the terms of a question with their weights (`QueryTerm`). An analyzer that does not implement it weighs every term 1;
   one that wraps `CjkBigramTextAnalyzer` has to pass the call on to keep the weights.
@@ -24,7 +31,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Dependencies
 - `LMSupply.Embedder`, `LMSupply.Generator`, `LMSupply.Reranker` 0.145.0 -> 0.146.0.
-- Re-pinned sibling package(s) `FluxGuard.Remote` 0.32.0 -> 0.33.0.
+- Re-pinned sibling package(s) `FluxGuard.Remote` 0.32.0 -> 0.33.0, `FluxImprover` 0.26.1 -> 0.27.0.
 
 ## [0.118.0] - 2026-12-28
 

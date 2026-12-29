@@ -260,7 +260,7 @@ public static class FluxIndexContextExtensions
     }
 
     /// <summary>
-    /// LLM 기반 3단계 평가를 통해 청크를 필터링합니다.
+    /// 모델이 쿼리에 대해 매긴 점수로 청크를 필터링합니다.
     /// </summary>
     /// <param name="context">FluxIndex 컨텍스트</param>
     /// <param name="chunks">필터링할 청크들</param>
@@ -311,7 +311,7 @@ public static class FluxIndexContextExtensions
     }
 
     /// <summary>
-    /// 단일 청크에 대해 3단계 평가를 수행합니다.
+    /// 단일 청크의 점수를 매깁니다.
     /// </summary>
     /// <param name="context">FluxIndex 컨텍스트</param>
     /// <param name="chunk">평가할 청크</param>

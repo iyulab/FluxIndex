@@ -8,7 +8,7 @@ namespace FluxIndex.Integrations.FluxImprover.Services;
 
 /// <summary>
 /// Wraps FluxImprover's IChunkFilteringService to work with FluxIndex IEnrichedChunk.
-/// Provides LLM-based 3-stage chunk filtering for RAG retrieval quality improvement.
+/// The model rates each chunk against the query; chunks below the bar are dropped.
 /// </summary>
 public sealed class ChunkFilteringServiceWrapper
 {
@@ -25,8 +25,8 @@ public sealed class ChunkFilteringServiceWrapper
     }
 
     /// <summary>
-    /// Filters FluxIndex chunks based on relevance and quality using LLM assessment.
-    /// Uses 3-stage evaluation: Initial → Self-Reflection → Critic Validation.
+    /// Filters FluxIndex chunks by the model's rating of each chunk against the query. Without a query, or where the model
+    /// gives no rating, text rules rate the chunk; <see cref="ChunkAssessmentResult.ScoreSource"/> says which it was.
     /// </summary>
     /// <param name="chunks">FluxIndex chunks to filter.</param>
     /// <param name="query">Query or context for relevance assessment. Can be null for quality-only filtering.</param>
@@ -53,13 +53,13 @@ public sealed class ChunkFilteringServiceWrapper
     }
 
     /// <summary>
-    /// Performs 3-stage assessment on a single FluxIndex chunk.
+    /// Rates a single FluxIndex chunk.
     /// </summary>
     /// <param name="chunk">FluxIndex chunk to assess.</param>
     /// <param name="query">Query context for relevance evaluation.</param>
     /// <param name="options">Assessment options.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Detailed assessment result with scores and reasoning.</returns>
+    /// <returns>The score, what it comes from, and its factors.</returns>
     public async Task<ChunkAssessmentResult> AssessAsync(
         FluxIndexChunk chunk,
         string? query,
@@ -72,24 +72,7 @@ public sealed class ChunkFilteringServiceWrapper
         var assessment = await _filteringService.AssessAsync(
             fluxImproverChunk, query, options, cancellationToken);
 
-        return new ChunkAssessmentResult
-        {
-            ChunkId = chunk.ChunkId,
-            SourceId = chunk.Source.SourceId,
-            InitialScore = assessment.InitialScore,
-            ReflectionScore = assessment.ReflectionScore,
-            CriticScore = assessment.CriticScore,
-            FinalScore = assessment.FinalScore,
-            Confidence = assessment.Confidence,
-            Factors = assessment.Factors.Select(f => new AssessmentFactorResult
-            {
-                Name = f.Name,
-                Contribution = f.Contribution,
-                Explanation = f.Explanation
-            }).ToList(),
-            Suggestions = assessment.Suggestions.ToList(),
-            Reasoning = new Dictionary<string, string>(assessment.Reasoning)
-        };
+        return ToResult(chunk.ChunkId, chunk.Source.SourceId, assessment);
     }
 
     /// <summary>
@@ -158,27 +141,27 @@ public sealed class ChunkFilteringServiceWrapper
                 CombinedScore = fr.CombinedScore,
                 Passed = fr.Passed,
                 Reason = fr.Reason,
-                Assessment = fr.Assessment != null ? new ChunkAssessmentResult
-                {
-                    ChunkId = fr.Chunk.Id,
-                    SourceId = originalChunk?.Source.SourceId ?? string.Empty,
-                    InitialScore = fr.Assessment.InitialScore,
-                    ReflectionScore = fr.Assessment.ReflectionScore,
-                    CriticScore = fr.Assessment.CriticScore,
-                    FinalScore = fr.Assessment.FinalScore,
-                    Confidence = fr.Assessment.Confidence,
-                    Factors = fr.Assessment.Factors.Select(f => new AssessmentFactorResult
-                    {
-                        Name = f.Name,
-                        Contribution = f.Contribution,
-                        Explanation = f.Explanation
-                    }).ToList(),
-                    Suggestions = fr.Assessment.Suggestions.ToList(),
-                    Reasoning = new Dictionary<string, string>(fr.Assessment.Reasoning)
-                } : null
+                Assessment = fr.Assessment is null
+                    ? null
+                    : ToResult(fr.Chunk.Id, originalChunk?.Source.SourceId ?? string.Empty, fr.Assessment)
             };
         }).ToList();
     }
+
+    private static ChunkAssessmentResult ToResult(string chunkId, string sourceId, ChunkAssessment assessment) => new()
+    {
+        ChunkId = chunkId,
+        SourceId = sourceId,
+        Score = assessment.Score,
+        ScoreSource = assessment.ScoreSource,
+        ModelFailure = assessment.ModelFailure,
+        Factors = assessment.Factors.Select(f => new AssessmentFactorResult
+        {
+            Name = f.Name,
+            Contribution = f.Contribution,
+            Explanation = f.Explanation
+        }).ToList()
+    };
 }
 
 /// <summary>
@@ -228,7 +211,7 @@ public sealed class FilteredFluxIndexChunk
 }
 
 /// <summary>
-/// Detailed assessment result of a FluxIndex chunk from 3-stage evaluation.
+/// How a FluxIndex chunk was rated, and by what.
 /// </summary>
 public sealed class ChunkAssessmentResult
 {
@@ -243,45 +226,24 @@ public sealed class ChunkAssessmentResult
     public required string SourceId { get; init; }
 
     /// <summary>
-    /// Initial assessment score from Stage 1.
+    /// The relevance score (0.0 to 1.0): the rating of <see cref="ScoreSource"/>, weighed with your criteria if you gave any.
     /// </summary>
-    public double InitialScore { get; init; }
+    public double Score { get; init; }
 
     /// <summary>
-    /// Score after self-reflection (Stage 2). Null if reflection was skipped.
+    /// Whether the model rated the chunk, or text rules did because there was no query or the model gave no rating.
     /// </summary>
-    public double? ReflectionScore { get; init; }
+    public AssessmentSource ScoreSource { get; init; }
 
     /// <summary>
-    /// Score after critic validation (Stage 3). Null if validation was skipped.
+    /// Why the model's rating is missing although a query was given; null when it is not.
     /// </summary>
-    public double? CriticScore { get; init; }
-
-    /// <summary>
-    /// Final consolidated score across all stages.
-    /// </summary>
-    public double FinalScore { get; init; }
-
-    /// <summary>
-    /// Confidence in the assessment (0.0 to 1.0).
-    /// </summary>
-    public double Confidence { get; init; }
+    public string? ModelFailure { get; init; }
 
     /// <summary>
     /// Key factors contributing to the assessment.
     /// </summary>
     public IReadOnlyList<AssessmentFactorResult> Factors { get; init; } = [];
-
-    /// <summary>
-    /// Suggestions for improving chunk quality.
-    /// </summary>
-    public IReadOnlyList<string> Suggestions { get; init; } = [];
-
-    /// <summary>
-    /// Stage-by-stage reasoning explanations.
-    /// </summary>
-    public IReadOnlyDictionary<string, string> Reasoning { get; init; } =
-        new Dictionary<string, string>();
 }
 
 /// <summary>
@@ -295,7 +257,7 @@ public sealed class AssessmentFactorResult
     public required string Name { get; init; }
 
     /// <summary>
-    /// Score contribution (-1.0 to 1.0).
+    /// The factor's score (0.0 to 1.0).
     /// </summary>
     public double Contribution { get; init; }
 
