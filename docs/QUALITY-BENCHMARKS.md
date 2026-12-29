@@ -56,17 +56,20 @@ scripts and commands.
 
 | Search | Tokens | nDCG@10 | Recall@100 |
 |---|---|---|---|
-| FluxIndex keyword | pairs of characters | 0.4079 [0.3548, 0.4613] | 0.8175 |
+| FluxIndex keyword, 0.120 | pairs of characters | 0.4373 [0.3857, 0.4901] | 0.8505 |
+| FluxIndex keyword, 0.117 | pairs of characters | 0.4079 [0.3548, 0.4613] | 0.8175 |
 | Lucene BM25, k1 1.2, b 0.75 | pairs of characters (`CJKAnalyzer`) | 0.4145 [0.3615, 0.4679] | 0.8134 |
 | Lucene BM25, k1 1.2, b 0.75 | Korean morphemes (`KoreanAnalyzer`) | 0.4546 [0.4019, 0.5066] | 0.9065 |
 | Lucene BM25, Anserini's k1 0.9, b 0.4 | Korean morphemes (`KoreanAnalyzer`) | 0.4799 [0.4282, 0.5308] | 0.9179 |
 | FluxIndex vector (bge-m3) | | 0.7024 [0.6602, 0.7422] | 0.9619 |
 | FluxIndex hybrid, vector 0.6 | | 0.7257 [0.6858, 0.7637] | 0.9746 |
 
-With the same tokens FluxIndex and Lucene rank alike: the difference is +0.0066 for Lucene, interval [−0.0043, +0.0179]. **On Korean,
-Lucene with its morphological analyzer is better than FluxIndex's keyword search as shipped**, by 0.047 with the same k1 and b and by
-0.072 at its own settings (both intervals exclude zero). FluxIndex takes an analyzer of your own (`ITextAnalyzer`); it ships none that
-knows Korean morphemes. Figures published for the full corpus of 1.49M passages are not comparable with these: 0.419 in the MIRACL
+The keyword search gained 0.029 [0.012, 0.047] since 0.117, from the weights a Korean question's words get since 0.119; those weights
+left hybrid search where it was, so the vector and hybrid rows stand as measured with 0.117. On pairs of characters FluxIndex is ahead
+of Lucene by 0.023 [0.004, 0.042]. **Lucene with its Korean morphological analyzer at Anserini's settings is still better than
+FluxIndex's keyword search as shipped**, by 0.043 [0.009, 0.077]; with k1 1.2 and b 0.75, the values FluxIndex uses, its lead of 0.017
+is within the noise [−0.015, 0.050]. FluxIndex takes an analyzer of your own (`ITextAnalyzer`); it ships none that knows Korean
+morphemes. Figures published for the full corpus of 1.49M passages are not comparable with these: 0.419 in the MIRACL
 paper, 0.453 in [Pyserini's reproductions](https://castorini.github.io/pyserini/2cr/miracl.html).
 
 The weights were chosen on MIRACL-ko, SciFact and NFCorpus; AutoRAG-ko was measured afterwards. Fitting the weight to an index's

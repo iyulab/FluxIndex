@@ -81,6 +81,26 @@ public abstract class KeywordSearchDefinitionChangeContractSuite
     }
 
     [Fact]
+    public async Task AnIndexOfTheVersionThatDidNotCompose_FindsDecomposedTextAfterReopening()
+    {
+        // What a release with "fluxindex.cjk-bigram/1" stored for a file name from macOS or some PDFs: terms of loose jamo.
+        var ct = TestContext.Current.CancellationToken;
+        var decomposed = "생산 계획 회의 자료".Normalize(System.Text.NormalizationForm.FormD);
+        var built = await CreateServiceAsync(new UncomposedBigramAnalyzer());
+        await built.IndexChunksAsync([Chunk("nfd", decomposed), Chunk("wide", "오류 ＡＢＣ－１２３４"), Chunk("nfc", "냉각수 유량 기록")], ct);
+        Assert.Empty(await RankAsync(built, "생산 계획", ct));
+
+        var service = await ReopenAsync(CjkBigramTextAnalyzer.Instance);
+        await service.WaitForMaintenanceAsync(ct);
+
+        var found = Assert.Single(await service.SearchAsync("생산 계획", cancellationToken: ct));
+        Assert.Equal("nfd", found.Chunk.Id);
+        Assert.Equal(decomposed, found.Chunk.Content);
+        Assert.Equal(["wide"], (await RankAsync(service, "ABC-1234", ct)).Select(r => r.Id));
+        Assert.Equal(["nfc"], (await RankAsync(service, "냉각수".Normalize(System.Text.NormalizationForm.FormD), ct)).Select(r => r.Id));
+    }
+
+    [Fact]
     public async Task ReopenedWithTheSameAnalyzer_DoesNotReTokenize()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -231,7 +251,7 @@ public abstract class KeywordSearchDefinitionChangeContractSuite
             Assert.Equal(KeywordIndexRebuildStatus.Running, running.Status);
             Assert.Equal(3, running.Total);
             Assert.Equal(0, running.Completed);
-            Assert.Contains("fluxindex.word/1", running.Change, StringComparison.Ordinal);
+            Assert.Contains(WordTextAnalyzer.Instance.Identity, running.Change, StringComparison.Ordinal);
 
             // Searches run meanwhile, against the index as it stands: still whole words, so «정보» matches nothing.
             Assert.Empty(await RankAsync(reopened, "정보", ct));
@@ -504,5 +524,15 @@ public abstract class KeywordSearchDefinitionChangeContractSuite
             lock (_inputs) _inputs.Add(text);
             return inner.Tokenize(text).ToList();
         }
+    }
+
+    /// <summary>The pairs of neighbouring characters of each word as they come, without composing: the terms of version 1.</summary>
+    private sealed class UncomposedBigramAnalyzer : ITextAnalyzer
+    {
+        public string Identity => "fluxindex.cjk-bigram/1";
+
+        public IEnumerable<string> Tokenize(string text) => text.ToLowerInvariant()
+            .Split([' ', '－'], StringSplitOptions.RemoveEmptyEntries)
+            .SelectMany(word => word.Length < 2 ? [word] : Enumerable.Range(0, word.Length - 1).Select(i => word.Substring(i, 2)));
     }
 }

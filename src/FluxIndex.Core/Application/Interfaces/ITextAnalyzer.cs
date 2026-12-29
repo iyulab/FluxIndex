@@ -22,7 +22,7 @@ namespace FluxIndex.Core.Application.Interfaces;
 public interface ITextAnalyzer
 {
     /// <summary>
-    /// A stable name for the terms this analyzer produces — for example <c>"fluxindex.cjk-bigram/1"</c>.
+    /// A stable name for the terms this analyzer produces — for example <c>"fluxindex.cjk-bigram/2"</c>.
     /// The keyword index stores it and rebuilds its terms when it is opened with a different one, so
     /// change it whenever the analyzer would turn the same text into different terms (another
     /// configuration, stop-word list or tokenizer version), and keep it otherwise. Must not be empty.

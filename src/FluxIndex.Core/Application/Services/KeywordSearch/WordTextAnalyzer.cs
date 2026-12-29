@@ -4,7 +4,7 @@ using FluxIndex.Core.Application.Interfaces;
 namespace FluxIndex.Core.Application.Services.KeywordSearch;
 
 /// <summary>
-/// Whole-word analyzer: split on non-word characters, lower-case, drop tokens shorter than two
+/// Whole-word analyzer: bring the text to Unicode form KC, split on non-word characters, lower-case, drop tokens shorter than two
 /// characters and a small English stop-word list. The keyword index's default before 0.93.0.
 /// </summary>
 /// <remarks>
@@ -19,7 +19,11 @@ public sealed partial class WordTextAnalyzer : ITextAnalyzer
     public static WordTextAnalyzer Instance { get; } = new();
 
     /// <inheritdoc />
-    public string Identity => "fluxindex.word/1";
+    /// <remarks>
+    /// Version 2 composes the text first (Unicode form KC). A process that cannot, under <c>InvariantGlobalization</c>, makes the
+    /// terms of version 1 and says so.
+    /// </remarks>
+    public string Identity => MatchingText.Composes ? "fluxindex.word/2" : "fluxindex.word/1";
 
     /// <summary>Stop words removed during tokenization (English).</summary>
     public static IReadOnlySet<string> StopWords { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -38,7 +42,7 @@ public sealed partial class WordTextAnalyzer : ITextAnalyzer
         if (string.IsNullOrWhiteSpace(text))
             yield break;
 
-        foreach (var token in NonWord().Split(text.ToLowerInvariant()))
+        foreach (var token in NonWord().Split(MatchingText.Fold(text)))
         {
             if (string.IsNullOrWhiteSpace(token) || token.Length <= 1)
                 continue;

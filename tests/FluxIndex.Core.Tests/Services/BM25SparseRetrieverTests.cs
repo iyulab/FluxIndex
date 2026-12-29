@@ -32,6 +32,18 @@ public class BM25SparseRetrieverTests
     }
 
     [Fact]
+    public async Task Search_FindsDecomposedHangulAndFullWidthLetters()
+    {
+        var decomposed = "생산 계획".Normalize(System.Text.NormalizationForm.FormD);
+        using var retriever = await IndexedWith(Chunk("nfd", decomposed), Chunk("wide", "오류 ＡＢＣ－１２３４"));
+        var ct = TestContext.Current.CancellationToken;
+
+        (await retriever.SearchAsync("생산", cancellationToken: ct)).Should().ContainSingle().Which.Chunk.Content.Should().Be(decomposed);
+        (await retriever.SearchAsync("abc", cancellationToken: ct)).Should().ContainSingle().Which.Chunk.DocumentId.Should().Be("wide");
+        (await retriever.GetDocumentFrequenciesAsync([decomposed.Split(' ')[0]], ct)).Values.Should().Equal(1);
+    }
+
+    [Fact]
     public async Task Search_ReturnsTheChunkContainingTheTerm()
     {
         using var retriever = await IndexedWith(

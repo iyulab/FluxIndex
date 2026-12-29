@@ -6,9 +6,9 @@
 // --data holds corpus.jsonl and queries.jsonl ({"id": …, "text": …} per line), written by retrieval_eval.py. The index is
 // kept in --out and used again. --model is an LMSupply embedder: an alias or a Hugging Face id; "gguf:<repo>" runs on
 // llama-server, which is the practical way to embed 43,293 passages on a GPU.
-#:package FluxIndex.SDK@0.117.0
-#:package FluxIndex.Storage.SQLite@0.117.0
-#:package FluxIndex.Providers.LMSupply@0.117.0
+#:package FluxIndex.SDK@0.120.0
+#:package FluxIndex.Storage.SQLite@0.120.0
+#:package FluxIndex.Providers.LMSupply@0.120.0
 #:property PublishAot=false
 #:property JsonSerializerIsReflectionEnabledByDefault=true
 #:property NoWarn=$(NoWarn);IL2026;IL3050
@@ -86,6 +86,9 @@ if (!File.Exists(done))
     }
     File.WriteAllText(done, corpus.Count.ToString(CultureInfo.InvariantCulture));
 }
+
+// An index an earlier version made is brought to this one's terms in the background; until then a search finds only part of it.
+await context.ServiceProvider.GetRequiredService<IKeywordSearchService>().WaitForMaintenanceAsync();
 
 await RunAsync("keyword", async q => (await context.Retriever.KeywordSearchAsync(q, maxResults: Depth))
     .Select(r => (r.DocumentChunk.Id, (double)r.Score)));

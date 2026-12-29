@@ -5,6 +5,24 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Breaking by observation: an index the built-in analyzers made is re-tokenized once.** Their `Identity` is now `fluxindex.cjk-bigram/2` and
+  `fluxindex.word/2`. The first open starts it in the background, from the stored text and without embedding anything; a chunk whose terms stay the same is read
+  and not written. Until it completes an index finds only part by keyword: await `IKeywordSearchService.WaitForMaintenanceAsync()` where that matters.
+  43,293 passages took about a minute on SQLite.
+
+### Fixed
+- **Keyword search finds decomposed Hangul and full-width letters.** `생산 계획` did not find a text that held the same word decomposed, as macOS file names and
+  some PDFs do; a decomposed question could find an unrelated text, and `ABC-1234` did not find `ＡＢＣ－１２３４`. `CjkBigramTextAnalyzer`, `WordTextAnalyzer` and the
+  in-memory `BM25SparseRetriever` bring text and question to Unicode form KC first. Stored text is unchanged. An index `BM25SparseRetriever` saved to a file keeps
+  its old terms until its chunks are indexed again. Under `InvariantGlobalization` (the default of Alpine images) .NET cannot compose text and nothing changes.
+- **Text cut in the middle of a character** (half a surrogate pair) is indexed by the words around it.
+
+### Dependencies
+- Re-pinned sibling package `FileFlux` 0.76.0 -> 0.77.0.
+
 ## [0.119.0] - 2026-12-29
 
 ### Changed

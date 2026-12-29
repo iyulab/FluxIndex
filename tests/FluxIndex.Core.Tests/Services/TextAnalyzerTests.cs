@@ -1,3 +1,4 @@
+using System.Text;
 using AwesomeAssertions;
 using FluxIndex.Core.Application.Interfaces;
 using FluxIndex.Core.Application.Services.KeywordSearch;
@@ -87,6 +88,42 @@ public class TextAnalyzerTests
         // U+20000 is a surrogate pair in UTF-16; it must not be split into two half-bigrams.
         var ideograph = char.ConvertFromUtf32(0x20000);
         CjkBigramTextAnalyzer.Instance.Tokenize(ideograph + "字").Should().Equal(ideograph + "字");
+    }
+
+    [Theory]
+    [InlineData("생산 계획 회의")]
+    [InlineData("データ が ガス")]
+    [InlineData("Café résumé")]
+    public void Both_GiveDecomposedTextTheTermsOfItsComposedForm(string text)
+    {
+        var decomposed = text.Normalize(NormalizationForm.FormD);
+
+        decomposed.Should().NotBe(text);
+        foreach (var analyzer in new ITextAnalyzer[] { CjkBigramTextAnalyzer.Instance, WordTextAnalyzer.Instance })
+        {
+            analyzer.Tokenize(decomposed).Should().Equal(analyzer.Tokenize(text)).And.NotBeEmpty();
+            analyzer.AnalyzeQuery(decomposed).Should().Equal(analyzer.AnalyzeQuery(text));
+        }
+    }
+
+    [Theory]
+    [InlineData("ＡＢＣ－１２３４", "abc-1234")]
+    [InlineData("ﾃﾞｰﾀ", "データ")]
+    [InlineData("10㎏ ㈜한빛", "10kg (주)한빛")]
+    public void Both_GiveWidthAndCompatibilityFormsTheTermsOfTheUsualForm(string text, string usual)
+    {
+        CjkBigramTextAnalyzer.Instance.Tokenize(text).Should().Equal(CjkBigramTextAnalyzer.Instance.Tokenize(usual)).And.NotBeEmpty();
+        WordTextAnalyzer.Instance.Tokenize(text).Should().Equal(WordTextAnalyzer.Instance.Tokenize(usual)).And.NotBeEmpty();
+    }
+
+    [Fact]
+    public void Both_KeepTheWordsAroundHalfASurrogatePair()
+    {
+        // Text cut in the middle of a character: it cannot be normalized, and must not fail the index.
+        var text = "규정 " + '\uD840' + " 적용 " + '\uDC00' + char.ConvertFromUtf32(0x20000) + "字";
+
+        CjkBigramTextAnalyzer.Instance.Tokenize(text).Should().Equal("규정", "적용", char.ConvertFromUtf32(0x20000) + "字");
+        WordTextAnalyzer.Instance.Tokenize(text).Should().Contain(["규정", "적용"]);
     }
 
     [Theory]

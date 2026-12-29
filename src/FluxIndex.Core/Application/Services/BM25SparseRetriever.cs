@@ -545,7 +545,7 @@ public partial class BM25SparseRetriever : IKeywordSearchService, IPersistableSp
             return Array.Empty<string>();
 
         // Basic tokenization: word splitting, lowercase, remove special characters
-        var tokens = Regex.Split(content.ToLowerInvariant(), @"\W+")
+        var tokens = Regex.Split(MatchingText.Fold(content), @"\W+")
             .Where(token => !string.IsNullOrWhiteSpace(token) && token.Length > 1)
             .ToList();
 
@@ -895,7 +895,7 @@ public partial class BM25SparseRetriever : IKeywordSearchService, IPersistableSp
     {
         var defaultIndex = _indexes.GetOrAdd("default", _ => new BM25Index());
 
-        if (!defaultIndex.InvertedIndex.TryGetValue(term.ToLowerInvariant(), out var postings))
+        if (!defaultIndex.InvertedIndex.TryGetValue(MatchingText.Fold(term), out var postings))
             return 0;
 
         var df = postings.Count;
@@ -923,7 +923,7 @@ public partial class BM25SparseRetriever : IKeywordSearchService, IPersistableSp
                 if (term is null || frequencies.ContainsKey(term))
                     continue;
 
-                frequencies[term] = defaultIndex.InvertedIndex.TryGetValue(term.ToLowerInvariant(), out var postings)
+                frequencies[term] = defaultIndex.InvertedIndex.TryGetValue(MatchingText.Fold(term), out var postings)
                     ? postings.Count
                     : 0;
             }

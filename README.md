@@ -336,8 +336,8 @@ query path, so the two cannot drift apart. Nothing registered means `CjkBigramTe
 0.93.0): Latin text is split on non-word characters, lower-cased, with one-character tokens and
 English stop words dropped; a Korean, Japanese or Chinese run becomes overlapping character bigrams,
 so a bare stem in the query matches its inflected forms in the index (`규정` ⊂ `규정에`) without a
-morphological analyzer. On Korean MIRACL (43,293 passages) it scored nDCG@10 0.408 (0.118.0) against 0.290 for
-whole words. In a question the pairs of a word count 1/√n each, and a term with a digit three times when Korean, Japanese or
+morphological analyzer. On Korean MIRACL (43,293 passages) it scored nDCG@10 0.437 (0.120.0); whole words scored 0.290
+(measured before the question weights below). In a question the pairs of a word count 1/√n each, and a term with a digit three times when Korean, Japanese or
 Chinese stands beside it, so a number in a Korean sentence finds its passage. `WordTextAnalyzer` keeps every whitespace-delimited word as one term (the default
 before 0.93.0); register it, or your own analyzer, to change what a term is:
 
@@ -345,7 +345,16 @@ before 0.93.0); register it, or your own analyzer, to change what a term is:
 services.AddSingleton<ITextAnalyzer>(WordTextAnalyzer.Instance);   // before AddSQLiteKeywordSearch / AddPostgreSQLKeywordSearch
 ```
 
-The index records the analyzer's `Identity` (`fluxindex.cjk-bigram/1`, `fluxindex.word/1`). Opened
+Both analyzers first bring the text to Unicode form KC (since 0.120.0), so what looks the same is the same term: decomposed
+Hangul (`생산` as macOS file names and some PDFs hold it) is found by the composed form and the other way round, and `ＡＢＣ－１２３４` by
+`ABC-1234`. The stored text is not changed. .NET cannot compose text under `InvariantGlobalization`, which the Alpine images turn on:
+install ICU there (`icu-libs`, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false`), or keyword search compares the characters as they come.
+
+Signs separate words and one-character tokens are dropped, so `C#`, `C++` and `9.0.1` find nothing by keyword (`net9` and `CS0103`
+do). Register an analyzer of your own if your documents are asked about by such names.
+
+The index records the analyzer's `Identity` (`fluxindex.cjk-bigram/2`, `fluxindex.word/2`; `/1` before 0.120.0 and where text
+cannot be composed). Opened
 with an analyzer of another identity it re-tokenizes its stored chunks from their stored text (a
 warning names the change; nothing is re-embedded), so switching needs no manual re-index. An index
 written before 0.93.0 records no analyzer: on its first open a sample of up to 1,024 chunks is
@@ -373,7 +382,7 @@ A custom `ITextAnalyzer` names itself through `Identity`: change the name whenev
 would produce different terms. `AnalyzeQuery` may give the terms of a question their own weights (each
 counts 1 unless you implement it); an analyzer that wraps another one passes the call on.
 The in-memory `BM25SparseRetriever` fallback and the sqlite-vec store's native FTS5 leg have their
-own tokenization and are not affected.
+own tokenization and are not affected; the fallback composes text the same way, FTS5 does not.
 
 #### Scoring metadata fields (since 0.42.0)
 

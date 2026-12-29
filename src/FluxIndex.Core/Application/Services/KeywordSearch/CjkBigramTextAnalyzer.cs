@@ -16,7 +16,8 @@ namespace FluxIndex.Core.Application.Services.KeywordSearch;
 /// times, so <see cref="AnalyzeQuery"/> weighs the bigrams of a word down. A consumer that wants linguistic
 /// precision plugs in a real tokenizer through <see cref="ITextAnalyzer"/>. The keyword index's default since 0.93.0 (it was opt-in before).
 /// Scans by Unicode scalar, not UTF-16 code unit, so a supplementary-plane ideograph is one
-/// character and is never split into the halves of its surrogate pair.
+/// character and is never split into the halves of its surrogate pair. Text is brought to Unicode form KC first, so
+/// decomposed Hangul and full-width letters give the terms of the usual form; the stored text is not changed.
 /// </remarks>
 public sealed class CjkBigramTextAnalyzer : ITextAnalyzer
 {
@@ -24,7 +25,11 @@ public sealed class CjkBigramTextAnalyzer : ITextAnalyzer
     public static CjkBigramTextAnalyzer Instance { get; } = new();
 
     /// <inheritdoc />
-    public string Identity => "fluxindex.cjk-bigram/1";
+    /// <remarks>
+    /// Version 2 composes the text first (Unicode form KC). A process that cannot, under <c>InvariantGlobalization</c>, makes the
+    /// terms of version 1 and says so.
+    /// </remarks>
+    public string Identity => MatchingText.Composes ? "fluxindex.cjk-bigram/2" : "fluxindex.cjk-bigram/1";
 
     /// <summary>Whether <paramref name="text"/> holds a Korean, Japanese or Chinese character.</summary>
     internal static bool ContainsCjk(string text)
@@ -81,7 +86,7 @@ public sealed class CjkBigramTextAnalyzer : ITextAnalyzer
         var run = new List<string>();
         var runIsCjk = false;
 
-        foreach (var rune in text.ToLowerInvariant().EnumerateRunes())
+        foreach (var rune in MatchingText.Fold(text).EnumerateRunes())
         {
             var isWord = Rune.IsLetterOrDigit(rune) || rune.Value == '_';
             var cjk = isWord && IsCjk(rune);
