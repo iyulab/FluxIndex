@@ -104,17 +104,27 @@ public sealed partial class GraphChunkRetriever : IGraphChunkRetriever
 
     /// <summary>
     /// The names a query could be naming: runs of one to <see cref="MaxSpanWords"/> words, and every substring (length 2 or
-    /// more) of a word with CJK or Hangul in it. Each in the query's own casing and lower-cased, since a stored
-    /// <see cref="GraphEntity.NormalizedName"/> is lower-cased by the default extractors but kept as written by others.
+    /// more) of a word with CJK or Hangul in it. Each as <see cref="MatchingText.Fold"/> gives it, the form a build stores a
+    /// <see cref="GraphEntity.NormalizedName"/> in, and also in the query's own spelling and lower-cased: a graph stored
+    /// before names were brought to form KC, or written by another producer, holds those.
     /// </summary>
     internal static IReadOnlyCollection<string> NameCandidates(string query)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        AddNameCandidates(query, names);
+        var folded = MatchingText.Fold(query);
+        if (!string.Equals(folded, query.ToLowerInvariant(), StringComparison.Ordinal))
+            AddNameCandidates(folded, names);
+        return names;
+    }
+
+    private static void AddNameCandidates(string query, HashSet<string> names)
     {
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Select(TrimWord)
             .Where(w => w.Length > 0)
             .ToList();
 
-        var names = new HashSet<string>(StringComparer.Ordinal);
         void Add(string name)
         {
             if (name.Length < 2)
@@ -149,8 +159,6 @@ public sealed partial class GraphChunkRetriever : IGraphChunkRetriever
                 }
             }
         }
-
-        return names;
     }
 
     /// <summary>Strips the punctuation around a word («(Apple,» → «Apple»), keeping what is inside it («AT&amp;T», «U.S»).</summary>
@@ -187,10 +195,10 @@ public sealed partial class GraphChunkRetriever : IGraphChunkRetriever
         if (matched.Count == 0)
             return [];
 
-        var lowerQuery = query.ToLowerInvariant();
+        var foldedQuery = MatchingText.Fold(query);
         var occurrences = matched
-            .GroupBy(e => e.NormalizedName.ToLowerInvariant(), StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => Occurrences(lowerQuery, g.Key), StringComparer.Ordinal);
+            .GroupBy(e => MatchingText.Fold(e.NormalizedName), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => Occurrences(foldedQuery, g.Key), StringComparer.Ordinal);
 
         bool Covered(string name) =>
             occurrences[name].All(at => occurrences.Any(other =>
@@ -200,10 +208,10 @@ public sealed partial class GraphChunkRetriever : IGraphChunkRetriever
         return matched
             .Where(e =>
             {
-                var name = e.NormalizedName.ToLowerInvariant();
+                var name = MatchingText.Fold(e.NormalizedName);
                 return occurrences[name].Count > 0 && !Covered(name);
             })
-            .OrderByDescending(e => e.NormalizedName.Length)
+            .OrderByDescending(e => MatchingText.Fold(e.NormalizedName).Length)
             .ThenByDescending(e => e.MentionCount)
             .ThenBy(e => e.Id, StringComparer.Ordinal)
             .Take(max)

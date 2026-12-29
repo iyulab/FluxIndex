@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Flux.Abstractions;
 using FluxIndex.Core.Application.Interfaces;
+using FluxIndex.Core.Application.Services.KeywordSearch;
 using Microsoft.Extensions.Logging;
 
 namespace FluxIndex.Core.Application.Services.Enrichment;
@@ -289,7 +290,7 @@ public partial class DocumentEnrichmentPipeline : IDocumentEnrichmentPipeline
             {
                 Id = e.Id,
                 Name = e.Text,
-                NormalizedName = !string.IsNullOrEmpty(e.NormalizedText) ? e.NormalizedText : e.Text.ToLowerInvariant(),
+                NormalizedName = MatchingText.FoldName(string.IsNullOrWhiteSpace(e.NormalizedText) ? e.Text : e.NormalizedText),
                 Type = e.Type,
                 Confidence = e.Confidence,
                 SurfaceForms = [e.Text],
@@ -591,7 +592,7 @@ Keywords:";
         if (entities.Count <= 1) return entities;
 
         // Group by normalized name first (exact match)
-        var groups = entities.GroupBy(e => e.NormalizedName.ToLowerInvariant()).ToList();
+        var groups = entities.GroupBy(e => MatchingText.FoldName(e.NormalizedName), StringComparer.Ordinal).ToList();
 
         var merged = new List<EnrichmentEntity>();
 
@@ -630,14 +631,14 @@ Keywords:";
     {
         // Build entity name to ID mapping
         var nameToId = entities
-            .GroupBy(e => e.Name.ToLowerInvariant())
+            .GroupBy(e => MatchingText.FoldName(e.Name))
             .ToDictionary(g => g.Key, g => g.First().Id);
 
         return relationships
             .Select(r =>
             {
-                var sourceId = nameToId.GetValueOrDefault(r.SourceEntity.ToLowerInvariant());
-                var targetId = nameToId.GetValueOrDefault(r.TargetEntity.ToLowerInvariant());
+                var sourceId = nameToId.GetValueOrDefault(MatchingText.FoldName(r.SourceEntity));
+                var targetId = nameToId.GetValueOrDefault(MatchingText.FoldName(r.TargetEntity));
 
                 if (sourceId == null || targetId == null)
                     return null;
@@ -741,6 +742,8 @@ Keywords:";
 
         foreach (var entity in entities)
         {
+            // Folded on both sides: the entities of a group can spell their name differently, and the chunk of each belongs to it.
+            var name = MatchingText.FoldName(entity.NormalizedName);
             float[]? embedding = null;
             if (options.GenerateEntityEmbeddings)
             {
@@ -748,13 +751,13 @@ Keywords:";
             }
 
             var chunkIds = chunks
-                .Where(c => c.Entities.Any(e => e.NormalizedName == entity.NormalizedName))
+                .Where(c => c.Entities.Any(e => MatchingText.FoldName(e.NormalizedName) == name))
                 .Select(c => c.ChunkId)
                 .Distinct()
                 .ToList();
 
             var documentIds = chunks
-                .Where(c => c.Entities.Any(e => e.NormalizedName == entity.NormalizedName))
+                .Where(c => c.Entities.Any(e => MatchingText.FoldName(e.NormalizedName) == name))
                 .Select(c => c.DocumentId)
                 .Distinct()
                 .ToList();
@@ -763,7 +766,7 @@ Keywords:";
             {
                 Id = entity.Id,
                 Name = entity.Name,
-                NormalizedName = entity.NormalizedName,
+                NormalizedName = name,
                 Type = entity.Type,
                 SurfaceForms = entity.SurfaceForms,
                 Embedding = embedding,

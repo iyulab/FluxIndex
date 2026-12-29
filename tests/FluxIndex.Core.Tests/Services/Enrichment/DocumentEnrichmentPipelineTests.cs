@@ -576,6 +576,27 @@ public class DocumentEnrichmentPipelineTests
         Assert.Single(result.Relationships);
     }
 
+    [Theory]
+    [InlineData("Apple Inc", "apple inc")]
+    [InlineData("ＡＢＣ", "abc")]
+    public async Task BuildGraphDataAsync_TwoSpellingsOfOneName_AreOneEntityWithBothChunks(string first, string second)
+    {
+        static EnrichedChunk Chunk(string id, string name) => new()
+        {
+            ChunkId = id,
+            DocumentId = "doc-" + id,
+            Content = name,
+            Entities = [new EnrichmentEntity { Id = "e-" + id, Name = name, NormalizedName = name, Type = NamedEntityType.Organization, Confidence = 0.9 }],
+        };
+
+        var result = await CreatePipeline().BuildGraphDataAsync([Chunk("c1", first), Chunk("c2", second)], ct: TestContext.Current.CancellationToken);
+
+        var entity = Assert.Single(result.Entities);
+        Assert.Equal(second, entity.NormalizedName);
+        Assert.Equal(["c1", "c2"], entity.ChunkIds.Order(StringComparer.Ordinal));
+        Assert.Equal(["doc-c1", "doc-c2"], entity.DocumentIds.Order(StringComparer.Ordinal));
+    }
+
     [Fact]
     public async Task BuildGraphDataAsync_EmptyChunks_ReturnsEmptyGraph()
     {

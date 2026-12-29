@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using FluxIndex.Core.Application.Interfaces;
+using FluxIndex.Core.Application.Services.KeywordSearch;
 using FluxIndex.Core.Application.Utilities;
 using FluxIndex.Core.Domain.Entities;
 using Microsoft.Extensions.Logging;
@@ -876,8 +877,8 @@ public partial class EntityGraphService : IEntityGraphService
             return reused;
         }
 
-        // The folded names, plus each wanted node's surface forms as written: a graph stored before names were folded
-        // (0.97.0) keys a rule-extracted entity under its own casing («Apple Inc»), and the build must join that node rather
+        // The folded names, plus each wanted node's surface forms as written and lower-cased: a graph stored before names were
+        // brought to form KC holds a decomposed or full-width name lower-cased only, and one stored before 0.97.0 keys a rule-extracted entity under its own casing («Apple Inc»), and the build must join that node rather
         // than add a second one beside it. The join itself compares folded identities (StoredGraphConversions folds the
         // stored name), and the merged node is written back folded, so the old spelling heals on the next build.
         var wantedNames = wanted.Select(identity => identity.NormalizedName).ToHashSet(StringComparer.Ordinal);
@@ -888,8 +889,10 @@ public partial class EntityGraphService : IEntityGraphService
                 continue;
             foreach (var form in node.SurfaceForms)
             {
-                if (!string.IsNullOrWhiteSpace(form))
-                    lookupNames.Add(form.Trim());
+                if (string.IsNullOrWhiteSpace(form))
+                    continue;
+                lookupNames.Add(form.Trim());
+                lookupNames.Add(form.Trim().ToLowerInvariant());
             }
         }
 
@@ -1281,19 +1284,20 @@ public partial class EntityGraphService : IEntityGraphService
     /// suite only exercised the linking path, which computed the name a different way.
     /// </remarks>
     /// <remarks>
-    /// Always case-folded, whatever the extractor supplies: the rule-based extractor and custom patterns hand back
+    /// Always folded (<see cref="MatchingText.FoldName"/>), whatever the extractor supplies: the rule-based extractor and custom patterns hand back
     /// <see cref="ExtractedEntity.NormalizedText"/> in the text's own casing, while every reader of the stored name (the
     /// stores' name lookups, query-entity matching, <see cref="IGraphChunkRetriever"/>) compares lower-case. Before 0.97.0
-    /// such an entity was stored as «Apple Inc» and no lookup of «apple inc» found it.
+    /// such an entity was stored as «Apple Inc» and no lookup of «apple inc» found it. Form KC on top of case: a name in
+    /// decomposed Hangul (macOS file names, some PDFs) or full-width letters is the entity the usual spelling names.
     /// </remarks>
     private static string NormalizedNameOf(ExtractedEntity entity) =>
         !string.IsNullOrWhiteSpace(entity.NormalizedText)
-            ? entity.NormalizedText.Trim().ToLowerInvariant()
+            ? MatchingText.FoldName(entity.NormalizedText)
             : NormalizeEntityText(entity.Text, entity.Type);
 
     private static string NormalizeEntityText(string text, NamedEntityType type)
     {
-        var normalized = text.ToLowerInvariant().Trim();
+        var normalized = MatchingText.FoldName(text);
 
         // Remove common prefixes/suffixes based on type
         if (type == NamedEntityType.Person)
@@ -1494,11 +1498,11 @@ public partial class EntityGraphService : IEntityGraphService
         // Fallback: simple text matching
         if (matchedEntities.Count == 0)
         {
-            var queryLower = query.ToLowerInvariant();
+            var foldedQuery = MatchingText.Fold(query);
             foreach (var entity in entityGraph.Entities)
             {
-                if (queryLower.Contains(entity.NormalizedName) ||
-                    entity.SurfaceForms.Any(sf => queryLower.Contains(sf, StringComparison.OrdinalIgnoreCase)))
+                if (foldedQuery.Contains(entity.NormalizedName, StringComparison.Ordinal) ||
+                    entity.SurfaceForms.Any(sf => foldedQuery.Contains(MatchingText.Fold(sf), StringComparison.Ordinal)))
                 {
                     matchedEntities.Add(entity);
                 }

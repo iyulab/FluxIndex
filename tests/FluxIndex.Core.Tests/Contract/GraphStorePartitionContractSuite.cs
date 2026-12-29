@@ -120,6 +120,26 @@ public abstract class GraphStorePartitionContractSuite
     }
 
     [Fact]
+    public async Task GetEntitiesByNameAsync_FindsANameInAnotherSpellingOfItsCharacters()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = await CreateStoreAsync();
+        var x = Fresh("tenant-x");
+        var name = Fresh("생산계획");
+        var decomposed = name.Normalize(System.Text.NormalizationForm.FormD);
+        var folded = Entity(x, name, Fresh("chunk"));
+        await store.StoreEntitiesBatchAsync([folded], ct);
+
+        Assert.Equal(folded.Id, Assert.Single(await store.GetEntitiesByNameAsync(decomposed, partition: x, ct: ct)).Id);
+        Assert.Equal(folded.Id, Assert.Single(await store.GetEntitiesByNameAsync(decomposed[..^4], fuzzyMatch: true, partition: x, ct: ct)).Id);
+
+        // A name stored before names were folded is still found by its own spelling.
+        var old = Entity(x, decomposed, Fresh("chunk"));
+        await store.StoreEntitiesBatchAsync([old], ct);
+        Assert.Contains(await store.GetEntitiesByNameAsync(decomposed, partition: x, ct: ct), e => e.Id == old.Id);
+    }
+
+    [Fact]
     public async Task GetEntitiesByTypeAsync_ReadsOnePartition()
     {
         var ct = TestContext.Current.CancellationToken;

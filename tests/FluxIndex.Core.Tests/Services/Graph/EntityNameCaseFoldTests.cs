@@ -18,6 +18,7 @@ public class EntityNameCaseFoldTests
     private readonly IGraphStore _store = Substitute.For<IGraphStore>();
     private readonly List<GraphEntity> _stored = [];
     private readonly List<IReadOnlyList<string>> _nameLookups = [];
+    private string _name = "Apple Inc";
 
     public EntityNameCaseFoldTests()
     {
@@ -53,7 +54,7 @@ public class EntityNameCaseFoldTests
                 .Select(content => new EntityGraph
                 {
                     SourceId = content,
-                    Entities = [new ExtractedEntity { Id = Guid.NewGuid().ToString(), Text = "Apple Inc", NormalizedText = "Apple Inc", Type = NamedEntityType.Organization, Confidence = 0.6 }],
+                    Entities = [new ExtractedEntity { Id = Guid.NewGuid().ToString(), Text = _name, NormalizedText = _name, Type = NamedEntityType.Organization, Confidence = 0.6 }],
                     Relations = [],
                 })
                 .ToList()));
@@ -98,6 +99,38 @@ public class EntityNameCaseFoldTests
         Assert.Equal("apple inc", stored.NormalizedName);
         Assert.Contains("c1", stored.ChunkIds);
         Assert.Contains(_nameLookups, names => names.Contains("Apple Inc") && names.Contains("apple inc"));
+    }
+
+    [Theory]
+    [InlineData("생산 계획", true, "생산 계획")]
+    [InlineData("ＡＢＣ　Works", false, "abc works")]
+    public async Task A_name_in_another_spelling_of_its_characters_is_one_node(string name, bool decompose, string folded)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var written = decompose ? name.Normalize(System.Text.NormalizationForm.FormD) : name;
+        _stored.Add(new GraphEntity
+        {
+            Id = "legacy",
+            Name = written,
+            NormalizedName = written.ToLowerInvariant(), // as written before names were brought to form KC
+            Type = NamedEntityType.Organization,
+            SurfaceForms = [written],
+            ChunkIds = ["c0"],
+            DocumentIds = ["doc"],
+            MentionCount = 1,
+            Confidence = 0.6,
+        });
+
+        _name = written;
+        await Service().BuildEntityGraphAsync([Chunk("c1")], cancellationToken: ct);
+        Assert.Equal(folded, Assert.Single(_stored).NormalizedName);
+
+        _name = folded;
+        await Service().BuildEntityGraphAsync([Chunk("c2")], cancellationToken: ct);
+
+        var stored = Assert.Single(_stored);
+        Assert.Equal("legacy", stored.Id);
+        Assert.Equal(["c0", "c1", "c2"], stored.ChunkIds.Order(StringComparer.Ordinal));
     }
 
     [Fact]

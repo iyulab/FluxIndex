@@ -2,7 +2,7 @@ using System.Text;
 
 namespace FluxIndex.Core.Application.Services.KeywordSearch;
 
-/// <summary>Brings characters that read the same into one form, so that keyword search compares what a reader sees.</summary>
+/// <summary>Brings characters that read the same into one form, so that keyword search and the names of a graph compare what a reader sees.</summary>
 internal static class MatchingText
 {
     /// <summary>
@@ -17,6 +17,20 @@ internal static class MatchingText
     /// middle can hold and which cannot be normalized, becomes U+FFFD.
     /// </summary>
     internal static string Fold(string text) => WellFormed(text).Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+
+    /// <summary>The form an entity's normalized name is stored and looked up in: <see cref="Fold"/>, without outer white space.</summary>
+    internal static string FoldName(string name) => Fold(name).Trim();
+
+    /// <summary>
+    /// <paramref name="name"/> as <see cref="FoldName"/> gives it and as graphs stored before names were folded to form KC hold it
+    /// (lower-cased only), without repeats.
+    /// </summary>
+    internal static string[] StoredNames(string name)
+    {
+        var folded = FoldName(name);
+        var lowered = name.ToLowerInvariant().Trim();
+        return string.Equals(folded, lowered, StringComparison.Ordinal) ? [folded] : [folded, lowered];
+    }
 
     private static string WellFormed(string text)
     {

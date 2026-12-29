@@ -22,6 +22,10 @@
     <!-- The deadlock-ordering rule is internal because it is not a contract for consumers, but it is
          exactly what CI must hold: the backend it protects is a container CI does not run. -->
     <InternalsVisibleTo Include="FluxIndex.Core.Tests" />
+    <!-- The graph stores fold a name the way the build that wrote it does (MatchingText). -->
+    <InternalsVisibleTo Include="FluxIndex.Storage.Neo4j" />
+    <InternalsVisibleTo Include="FluxIndex.Storage.PostgreSQL" />
+    <InternalsVisibleTo Include="FluxIndex.Storage.SQLite" />
     <InternalsVisibleTo Include="FluxIndex.Storage.SQLite.Tests" />
   </ItemGroup>
 

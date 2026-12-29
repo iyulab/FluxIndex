@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluxIndex.Core.Application.Interfaces;
+using FluxIndex.Core.Application.Services.KeywordSearch;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -134,12 +135,14 @@ public partial class SQLiteEntityGraphStore : IGraphStore
     {
         await using var context = await _contextFactory.CreateDbContextAsync(ct);
         ArgumentNullException.ThrowIfNull(partition);
-        var normalized = name.ToLowerInvariant().Trim();
+        var names = MatchingText.StoredNames(name);
+        var folded = names[0];
+        var lowered = names[^1];
 
         var inPartition = context.Entities.Where(e => e.Partition == partition);
         var query = fuzzyMatch
-            ? inPartition.Where(e => e.NormalizedName.Contains(normalized))
-            : inPartition.Where(e => e.NormalizedName == normalized);
+            ? inPartition.Where(e => e.NormalizedName.Contains(folded) || e.NormalizedName.Contains(lowered))
+            : inPartition.Where(e => e.NormalizedName == folded || e.NormalizedName == lowered);
 
         var dbEntities = await query.Take(_options.DefaultPageSize).ToListAsync(ct);
         return dbEntities.Select(MapToGraphEntity).ToList();
@@ -836,7 +839,7 @@ public partial class SQLiteEntityGraphStore : IGraphStore
         {
             Id = entity.Id,
             Name = entity.Name,
-            NormalizedName = entity.NormalizedName.Length > 0 ? entity.NormalizedName : entity.Name.ToLowerInvariant().Trim(),
+            NormalizedName = entity.NormalizedName.Length > 0 ? entity.NormalizedName : MatchingText.FoldName(entity.Name),
             Partition = entity.Partition ?? throw new ArgumentException("GraphEntity.Partition must not be null.", nameof(entity)),
             EntityType = (int)entity.Type,
             Description = entity.Description,

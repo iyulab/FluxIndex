@@ -410,7 +410,7 @@ public record GraphEntity
     /// <summary>Canonical entity name</summary>
     public required string Name { get; init; }
 
-    /// <summary>Normalized name for matching (lowercase, trimmed)</summary>
+    /// <summary>Normalized name for matching (Unicode form KC, lowercase, trimmed)</summary>
     public string NormalizedName { get; init; } = string.Empty;
 
     /// <summary>

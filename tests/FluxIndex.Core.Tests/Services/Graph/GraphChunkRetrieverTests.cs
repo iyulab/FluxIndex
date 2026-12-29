@@ -93,6 +93,30 @@ public class GraphChunkRetrieverTests
         Assert.Equal(0, hit.Hops);
     }
 
+    // What the graph holds and what is asked, in either spelling: composed or decomposed Hangul, full-width or plain letters.
+    // A graph stored before names were folded holds the second form of each.
+    [Theory]
+    [InlineData("삼성전자", "삼성전자", true, false)]
+    [InlineData("삼성전자", "삼성전자", false, true)]
+    [InlineData("삼성전자", "삼성전자", true, true)]
+    [InlineData("acme works", "ＡＣＭＥ Works", false, false)]
+    [InlineData("ａｃｍｅ works", "ＡＣＭＥ Works", false, false)]
+    public async Task A_name_is_found_in_another_spelling_of_its_characters(string stored, string asked, bool decomposeAsked, bool decomposeStored)
+    {
+        static string Spell(string text, bool decompose) => decompose ? text.Normalize(System.Text.NormalizationForm.FormD) : text;
+        AddEntity("wanted", Spell(stored, decomposeStored), ["c1"]);
+        AddChunk("c1", "d1");
+
+        var hits = await Retriever().RetrieveAsync(
+            Spell(asked, decomposeAsked) + " 협력사는?", new GraphRetrievalOptions { MaxHops = 0 }, TestContext.Current.CancellationToken);
+
+        // A name still stored decomposed is found by the same spelling only, until a build that meets it folds it.
+        if (decomposeStored && !decomposeAsked)
+            Assert.Empty(hits);
+        else
+            Assert.Equal("c1", Assert.Single(hits).Chunk.Id);
+    }
+
     [Fact]
     public async Task A_shorter_name_the_query_also_names_on_its_own_stays_a_seed()
     {

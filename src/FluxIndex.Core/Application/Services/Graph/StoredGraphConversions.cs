@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text.Json;
 using FluxIndex.Core.Application.Utilities;
 using FluxIndex.Core.Application.Interfaces;
+using FluxIndex.Core.Application.Services.KeywordSearch;
 using FluxIndex.Core.Domain.Entities;
 
 namespace FluxIndex.Core.Application.Services.Graph;
@@ -19,8 +20,8 @@ internal static class StoredGraphConversions
         Id = stored.Id,
         Name = stored.Name,
         // Query-entity matching compares normalized names; an empty one would match every query. Folded here too: a graph
-        // stored before names were folded (0.97.0) can hold «Apple Inc», and a node read back keys the way a fresh build does.
-        NormalizedName = string.IsNullOrEmpty(stored.NormalizedName) ? stored.Name.ToLowerInvariant().Trim() : stored.NormalizedName.Trim().ToLowerInvariant(),
+        // stored before names were folded (case in 0.97.0, Unicode form KC later) can hold «Apple Inc», and a node read back keys the way a fresh build does.
+        NormalizedName = MatchingText.FoldName(string.IsNullOrEmpty(stored.NormalizedName) ? stored.Name : stored.NormalizedName),
         Type = stored.Type,
         SurfaceForms = stored.SurfaceForms.Count > 0 ? stored.SurfaceForms : [stored.Name],
         Confidence = stored.Confidence,

@@ -5,6 +5,17 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- **Graph search finds an entity whose name is spelled with other forms of the same characters.** An entity from a text with decomposed Hangul (macOS file names,
+  some PDFs) or full-width letters was stored under that spelling: a question in the usual spelling did not find it, and a second document in the usual spelling
+  added a second entity. `EntityGraphService` and `DocumentEnrichmentPipeline` now store `NormalizedName` in Unicode form KC, lower-cased, and `IGraphChunkRetriever`
+  and `IGraphStore.GetEntitiesByNameAsync` look a name up in that form too. A graph already stored keeps its names: each is still found by its own spelling, and an
+  entity takes the new form, with its id, when a build meets it again in the spelling it was stored from.
+- **`DocumentEnrichmentPipeline.BuildGraphDataAsync` keeps every chunk of an entity.** Two chunks that spelled one name with different casing became one entity that
+  listed only the chunks of one spelling.
+
 ## [0.120.0] - 2026-12-29
 
 ### Changed

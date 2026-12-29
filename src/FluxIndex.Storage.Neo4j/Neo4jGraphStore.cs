@@ -1,4 +1,5 @@
 using FluxIndex.Core.Application.Interfaces;
+using FluxIndex.Core.Application.Services.KeywordSearch;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Neo4j.Driver;
@@ -298,26 +299,26 @@ public partial class Neo4jGraphStore : IGraphStore, IAsyncDisposable, IDisposabl
         {
             string query;
             object parameters;
+            var names = MatchingText.StoredNames(name);
 
             if (fuzzyMatch)
             {
-                var normalizedName = name.ToLowerInvariant().Trim();
                 query = $@"
                     MATCH (e:{EntityLabel})
                     WHERE (toLower(e.name) CONTAINS $searchTerm
-                       OR e.normalizedName CONTAINS $normalizedName)
+                       OR any(n IN $names WHERE e.normalizedName CONTAINS n))
                       AND coalesce(e.partition, '') = $partition
                     RETURN e";
-                parameters = new { searchTerm = name.ToLowerInvariant(), normalizedName, partition };
+                parameters = new { searchTerm = name.ToLowerInvariant(), names, partition };
             }
             else
             {
                 query = $@"
                     MATCH (e:{EntityLabel})
-                    WHERE (e.name = $name OR e.normalizedName = $normalizedName)
+                    WHERE (e.name = $name OR e.normalizedName IN $names)
                       AND coalesce(e.partition, '') = $partition
                     RETURN e";
-                parameters = new { name, normalizedName = name.ToLowerInvariant().Trim(), partition };
+                parameters = new { name, names, partition };
             }
 
             var cursor = await tx.RunAsync(query, parameters);
