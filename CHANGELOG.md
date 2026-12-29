@@ -24,6 +24,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Dependencies
 - `LMSupply.Embedder`, `LMSupply.Generator`, `LMSupply.Reranker` 0.145.0 -> 0.146.0.
+- Re-pinned sibling package(s) `FluxGuard.Remote` 0.32.0 -> 0.33.0.
 
 ## [0.118.0] - 2026-12-28
 
