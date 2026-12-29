@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.120.0] - 2026-12-29
 
 ### Changed
 - **Breaking by observation: an index the built-in analyzers made is re-tokenized once.** Their `Identity` is now `fluxindex.cjk-bigram/2` and
