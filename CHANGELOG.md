@@ -5,14 +5,13 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.119.0] - 2026-12-29
 
 ### Changed
 - **Breaking by observation: a Korean question is weighed by its words, and a number in it counts.** The default analyzer cuts a word into pairs of
   characters, and each pair counted in full: in `A-1234가 뜨면 어떻게 하나요` the words around the number outweighed it, and the passage with the number was
   not found. The pairs of a word now count 1/√n each, and beside Korean, Japanese or Chinese a term with a digit counts three times. Keyword scores of such
   questions change, so a `MinScore` chosen on them has to be looked at again; questions in Latin script score as before. The index stays as it is.
-
 - **Breaking: `ChunkAssessmentResult` carries one `Score`, with `ScoreSource` (the model, or text rules) and `ModelFailure`** (`FluxIndex.Integrations.FluxImprover`).
   FluxImprover 0.27.0 has no self-reflection and critic stages any more; they never called a model. Migration: read `Score` instead of `InitialScore`,
   `ReflectionScore`, `CriticScore` and `FinalScore`; `Confidence`, `Suggestions` and `Reasoning` have no successor. A bar tuned on the old scores has to be set anew.
