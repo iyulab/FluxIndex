@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.121.0] - 2026-12-30
 
 ### Changed
 - **Breaking by observation: a name in Latin letters counts in a Korean, Japanese or Chinese question.** `Lovell은 어디에 쓰나요` put passages that say
