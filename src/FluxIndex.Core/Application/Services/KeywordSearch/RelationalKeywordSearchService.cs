@@ -389,6 +389,26 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
         var fieldAverageLengths = await LoadFieldAverageLengthsAsync(connection, cancellationToken).ConfigureAwait(false);
         var scores = new Dictionary<string, ScoreAccumulator>(StringComparer.Ordinal);
 
+        var found = new List<(string Term, double Weight, long Id, int DocumentFrequency)>(terms.Count);
+        foreach (var (term, weight) in terms)
+        {
+            var (termId, documentFrequency) = await TryGetTermAsync(connection, term, cancellationToken).ConfigureAwait(false);
+            if (termId is { } id)
+                found.Add((term, weight, id, documentFrequency));
+        }
+
+        if (found.Count == 0)
+            return [];
+
+        // A backend that ranks for itself names the chunks worth scoring, and only their postings are read.
+        var ranked = RanksInDatabase && options.MaxResults is > 0 and <= MostRankedResults
+            ? await RankAsync(connection, found, metadataFilter, options, totalDocs, avgDocLength, fieldAverageLengths, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (ranked is { Count: 0 })
+            return [];
+        if (ranked is not null)
+            metadataFilter = null;
+
         // Carried in SQL, a filter is resolved to its chunk set again by every statement below, one or two per query
         // term. So the set is read once, and each term then takes the cheaper way: a term with fewer postings than the
         // set has chunks reads its postings and tests them here, and a more common term leaves the filter in SQL, where
@@ -404,12 +424,8 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                 return [];
         }
 
-        foreach (var (term, weight) in terms)
+        foreach (var (term, weight, termId, documentFrequency) in found)
         {
-            var (termId, documentFrequency) = await TryGetTermAsync(connection, term, cancellationToken).ConfigureAwait(false);
-            if (termId is null)
-                continue;
-
             var idf = ComputeIdf(totalDocs, documentFrequency) * weight;
             var testHere = acceptedChunks is not null && (longValueList || documentFrequency <= acceptedChunks.Count);
             var sqlFilter = testHere ? null : metadataFilter;
@@ -424,8 +440,8 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                 var (scopeJoin, metadataPredicate) = BuildScope(postingCmd, "p", options, sqlFilter);
                 postingCmd.CommandText =
                     "SELECT p.chunk_id, p.term_frequency, p.document_length " +
-                    $"FROM bm25_postings p{scopeJoin} WHERE p.term_id = @termId{metadataPredicate}";
-                AddParameter(postingCmd, "@termId", termId.Value);
+                    $"FROM bm25_postings p{scopeJoin} WHERE p.term_id = @termId{metadataPredicate}{BuildRankedPredicate(postingCmd, "p.chunk_id", ranked)}";
+                AddParameter(postingCmd, "@termId", termId);
 
                 await using var postingReader = await postingCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 while (await postingReader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -448,8 +464,8 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
                 var fieldPredicate = BuildFieldPredicate(fieldCmd, "f.field");
                 fieldCmd.CommandText =
                     "SELECT f.chunk_id, f.field, f.term_frequency, f.field_length, f.document_length " +
-                    $"FROM bm25_field_postings f{scopeJoin} WHERE f.term_id = @termId AND {fieldPredicate}{metadataPredicate}";
-                AddParameter(fieldCmd, "@termId", termId.Value);
+                    $"FROM bm25_field_postings f{scopeJoin} WHERE f.term_id = @termId AND {fieldPredicate}{metadataPredicate}{BuildRankedPredicate(fieldCmd, "f.chunk_id", ranked)}";
+                AddParameter(fieldCmd, "@termId", termId);
 
                 await using var fieldReader = await fieldCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 while (await fieldReader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -555,6 +571,81 @@ public abstract partial class RelationalKeywordSearchService : IKeywordSearchSer
         LogSearchCompleted(Logger, results.Count);
         return results;
     }
+
+    /// <summary>Most results a backend is asked to rank for; the ids travel back as a parameter.</summary>
+    private const int MostRankedResults = 5_000;
+
+    private Task<IReadOnlyList<string>> RankAsync(
+        DbConnection connection,
+        List<(string Term, double Weight, long Id, int DocumentFrequency)> terms,
+        IReadOnlyList<(string Key, IReadOnlyList<string> Accepted)>? metadataFilter,
+        KeywordSearchOptions options,
+        double totalDocuments,
+        double averageDocumentLength,
+        Dictionary<string, double> fieldAverageLengths,
+        CancellationToken cancellationToken)
+    {
+        var weights = new Dictionary<long, double>();
+        foreach (var (_, weight, id, documentFrequency) in terms)
+            weights[id] = weights.GetValueOrDefault(id) + ComputeIdf(totalDocuments, documentFrequency) * weight;
+
+        return RankInDatabaseAsync(connection, new RankingRequest
+        {
+            TermIds = [.. weights.Keys],
+            TermWeights = [.. weights.Values],
+            K1 = options.K1,
+            B = options.B,
+            TotalDocuments = totalDocuments,
+            AverageDocumentLength = averageDocumentLength,
+            Fields = [.. Fields.Fields.Select(f => (f.MetadataKey, f.Weight, fieldAverageLengths.GetValueOrDefault(f.MetadataKey)))],
+            DocumentId = string.IsNullOrWhiteSpace(options.DocumentIdFilter) ? null : options.DocumentIdFilter,
+            Filter =
+            [
+                .. (metadataFilter ?? []).Select(f => string.Equals(f.Key, FilterKeys.DocumentId, StringComparison.Ordinal)
+                    ? ((string?)null, f.Accepted.ToArray())
+                    : (f.Key, f.Accepted.Select(StoredMetadataValue).ToArray())),
+            ],
+            Count = options.MaxResults,
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether this backend ranks in the database (<see cref="RankInDatabaseAsync"/>). A backend in this process reads its
+    /// postings as cheaply as it could rank them; one behind a connection would send every posting of a common term over it.
+    /// </summary>
+    private protected virtual bool RanksInDatabase => false;
+
+    /// <summary>
+    /// The ids of the <see cref="RankingRequest.Count"/> best chunks that the conditions accept, fewer when fewer match. The score
+    /// a result carries and the final order are computed here afterwards, from the postings of these chunks alone, so a backend
+    /// decides which chunks are looked at and never what they score.
+    /// </summary>
+    private protected virtual Task<IReadOnlyList<string>> RankInDatabaseAsync(
+        DbConnection connection, RankingRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>What a ranking in the database needs: the terms with idf times question weight, BM25F's parameters and the conditions.</summary>
+    private protected sealed class RankingRequest
+    {
+        public required long[] TermIds { get; init; }
+        public required double[] TermWeights { get; init; }
+        public required double K1 { get; init; }
+        public required double B { get; init; }
+        public required double TotalDocuments { get; init; }
+        public required double AverageDocumentLength { get; init; }
+        public required IReadOnlyList<(string Name, double Weight, double AverageLength)> Fields { get; init; }
+        public required string? DocumentId { get; init; }
+
+        /// <summary>Every entry has to hold. A null key is the document id; the values are as the index stores them.</summary>
+        public required IReadOnlyList<(string? Key, string[] Accepted)> Filter { get; init; }
+        public required int Count { get; init; }
+    }
+
+    private string BuildRankedPredicate(DbCommand command, string columnRef, IReadOnlyList<string>? ranked) =>
+        ranked is null ? string.Empty : " AND " + BuildChunkIdPredicate(command, columnRef, ranked);
+
+    /// <summary>The rows of <paramref name="chunkIds"/>. Used only where <see cref="RanksInDatabase"/> holds.</summary>
+    private protected virtual string BuildChunkIdPredicate(DbCommand command, string columnRef, IReadOnlyList<string> chunkIds) =>
+        throw new NotSupportedException();
 
     /// <summary>
     /// Smoothed inverse document frequency, matching the form Lucene and every mainstream BM25

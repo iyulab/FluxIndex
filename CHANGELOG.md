@@ -15,6 +15,11 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
   your own again; indexes stay as they are.
 
 ### Fixed
+- **Keyword search on a large PostgreSQL store takes a third of the time, with or without a metadata filter.** A search read every posting of every query term
+  into the application, or tested each against a filter that accepted most of the store. The database now ranks and sends only the best chunks; the results and
+  their scores are the same. 216,465 chunks, 40 questions, 50 results: median 441 to 145 ms without a filter, 568 to 145 ms with one that accepts nearly
+  everything and 126 to 55 ms with a narrow one; the application's processor time from 354 to 75 ms and from 428 to 30 ms
+  on the first two. A search for more than 5,000 results reads the postings as before.
 - **Graph search finds an entity whose name is spelled with other forms of the same characters.** An entity from a text with decomposed Hangul (macOS file names,
   some PDFs) or full-width letters was stored under that spelling: a question in the usual spelling did not find it, and a second document in the usual spelling
   added a second entity. `EntityGraphService` and `DocumentEnrichmentPipeline` now store `NormalizedName` in Unicode form KC, lower-cased, and `IGraphChunkRetriever`

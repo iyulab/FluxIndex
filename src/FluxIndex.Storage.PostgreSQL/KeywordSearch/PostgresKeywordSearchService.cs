@@ -457,6 +457,154 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
     [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL keyword index works but its schema is behind this release and automatic migration is off: {Outdated}")]
     private static partial void LogSchemaOutdated(ILogger logger, string outdated);
 
+    private protected override bool RanksInDatabase => true;
+
+    private protected override string BuildChunkIdPredicate(DbCommand command, string columnRef, IReadOnlyList<string> chunkIds)
+    {
+        AddParameter(command, "@rankedIds", chunkIds.ToArray());
+        return $"{columnRef} = ANY(@rankedIds)";
+    }
+
+    /// <summary>
+    /// A condition is applied before the ranking while it accepts at most this share of the chunks. A wider one would have the
+    /// server look up nearly every posting; it is tested on the best chunks afterwards, and few of those fail it.
+    /// </summary>
+    private const double NarrowShare = 0.05;
+
+    /// <summary>In a small index a condition is always applied first while it accepts at most this many chunks.</summary>
+    internal int NarrowLeast { get; init; } = 20_000;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One statement sums each chunk's BM25F over the terms and returns the best. The server's just-in-time compilation is off
+    /// for it: its cost estimate asks for the compilation, which takes longer than the query.
+    /// </remarks>
+    private protected override async Task<IReadOnlyList<string>> RankInDatabaseAsync(
+        DbConnection connection, RankingRequest request, CancellationToken cancellationToken)
+    {
+        var wide = await FindWideConditionsAsync(connection, request, cancellationToken).ConfigureAwait(false);
+
+        // Room for some of the best to fail a wide condition; many more are ranked when too many do.
+        for (var limit = wide.Count == 0 ? request.Count : (2L * request.Count) + 20; ; limit *= 8)
+        {
+            await using var command = connection.CreateCommand();
+            var narrow = string.Concat(Enumerable.Range(0, request.Filter.Count).Except(wide).Select(i => $" AND x.chunk_id IN (SELECT m.chunk_id {ConditionSource(command, request, i)})"));
+            if (request.DocumentId is not null)
+            {
+                narrow += " AND x.chunk_id IN (SELECT c.chunk_id FROM bm25_chunks c WHERE c.document_id = @documentIdFilter)";
+                AddParameter(command, "@documentIdFilter", request.DocumentId);
+            }
+
+            var accepted = wide.Count == 0
+                ? "true"
+                : string.Join(" AND ", wide.Select(i => $"EXISTS (SELECT 1 {ConditionSource(command, request, i)} AND m.chunk_id = r.chunk_id)"));
+            command.CommandText = $"""
+                SELECT set_config('jit', 'off', true);
+                WITH q AS (SELECT * FROM unnest(@termIds, @termWeights) AS u(term_id, weight)),
+                {ScoresSql(request, narrow)}
+                SELECT r.chunk_id, {accepted}
+                FROM (SELECT chunk_id, score FROM scores ORDER BY score DESC, chunk_id LIMIT @limit) AS r
+                ORDER BY r.score DESC, r.chunk_id;
+                """;
+            AddParameter(command, "@termIds", request.TermIds);
+            AddParameter(command, "@termWeights", request.TermWeights);
+            AddParameter(command, "@k1", request.K1);
+            AddParameter(command, "@b", request.B);
+            AddParameter(command, "@averageLength", request.AverageDocumentLength);
+            AddParameter(command, "@limit", limit);
+            if (request.Fields.Count > 0)
+            {
+                AddParameter(command, "@fieldNames", request.Fields.Select(f => f.Name).ToArray());
+                AddParameter(command, "@fieldWeights", request.Fields.Select(f => f.Weight).ToArray());
+                AddParameter(command, "@fieldLengths", request.Fields.Select(f => f.AverageLength).ToArray());
+            }
+
+            var best = new List<string>();
+            var read = 0L;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
+            while (best.Count < request.Count && await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                read++;
+                if (reader.GetBoolean(1))
+                    best.Add(reader.GetString(0));
+            }
+
+            if (best.Count == request.Count || read < limit)
+                return best;
+        }
+    }
+
+    /// <summary>The common table expressions that end in <c>scores(chunk_id, score)</c>.</summary>
+    private static string ScoresSql(RankingRequest request, string narrow)
+    {
+        const string BodyFrequency = "x.term_frequency / (1 - @b + @b * (x.document_length / @averageLength))";
+        if (request.Fields.Count == 0)
+        {
+            return $"""
+                scores AS (
+                    SELECT chunk_id, sum(weight * frequency * (@k1 + 1) / (frequency + @k1)) AS score
+                    FROM (SELECT x.chunk_id, q.weight, {BodyFrequency} AS frequency
+                          FROM q JOIN bm25_postings x ON x.term_id = q.term_id WHERE true{narrow}) AS body
+                    GROUP BY chunk_id)
+                """;
+        }
+
+        // BM25F: the length-normalized frequencies of a term in the text and the fields are added up and saturated once.
+        return $"""
+            evidence AS (
+                SELECT x.chunk_id, x.term_id, q.weight, {BodyFrequency} AS frequency
+                FROM q JOIN bm25_postings x ON x.term_id = q.term_id WHERE true{narrow}
+                UNION ALL
+                SELECT x.chunk_id, x.term_id, q.weight,
+                    n.weight * x.term_frequency / CASE WHEN n.average > 0 THEN 1 - @b + @b * (x.field_length / n.average) ELSE 1 END
+                FROM q JOIN bm25_field_postings x ON x.term_id = q.term_id
+                JOIN unnest(@fieldNames, @fieldWeights, @fieldLengths) AS n(field, weight, average) ON n.field = x.field
+                WHERE true{narrow}),
+            terms AS (
+                SELECT chunk_id, weight, sum(frequency) AS frequency FROM evidence GROUP BY chunk_id, term_id, weight),
+            scores AS (
+                SELECT chunk_id, sum(CASE WHEN frequency = 0 THEN 0 ELSE weight * frequency * (@k1 + 1) / (frequency + @k1) END) AS score
+                FROM terms GROUP BY chunk_id)
+            """;
+    }
+
+    /// <summary>Which conditions accept more chunks than are worth applying first. Counts no further than that.</summary>
+    private async Task<List<int>> FindWideConditionsAsync(
+        DbConnection connection, RankingRequest request, CancellationToken cancellationToken)
+    {
+        var wide = new List<int>();
+        var most = (long)Math.Max(NarrowLeast, request.TotalDocuments * NarrowShare);
+        if (request.Filter.Count == 0 || request.TotalDocuments <= most)
+            return wide;
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT " + string.Join(", ", request.Filter.Select((_, i) =>
+            $"(SELECT count(*) FROM (SELECT 1 {ConditionSource(command, request, i)} LIMIT @most + 1) AS c{i}) > @most"));
+        AddParameter(command, "@most", most);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        for (var i = 0; i < request.Filter.Count; i++)
+        {
+            if (reader.GetBoolean(i))
+                wide.Add(i);
+        }
+
+        return wide;
+    }
+
+    /// <summary>The rows that meet one condition, as <c>m</c>.</summary>
+    private static string ConditionSource(DbCommand command, RankingRequest request, int index)
+    {
+        var (key, accepted) = request.Filter[index];
+        AddParameter(command, $"@accepted{index}", accepted);
+        if (key is null)
+            return $"FROM bm25_chunks m WHERE m.document_id = ANY(@accepted{index})";
+
+        AddParameter(command, $"@key{index}", key);
+        return $"FROM bm25_chunk_metadata m WHERE m.meta_key = @key{index} AND m.meta_value = ANY(@accepted{index})";
+    }
+
     /// <summary>
     /// PostgreSQL has a real array type, so the ids travel as one parameter. The statement stays a
     /// fixed size no matter how many terms a batch touched, which is why
