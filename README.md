@@ -337,7 +337,7 @@ query path, so the two cannot drift apart. Nothing registered means `CjkBigramTe
 English stop words dropped; a Korean, Japanese or Chinese run becomes overlapping character bigrams,
 so a bare stem in the query matches its inflected forms in the index (`규정` ⊂ `규정에`) without a
 morphological analyzer. On Korean MIRACL (43,293 passages) it scored nDCG@10 0.437 (0.120.0); whole words scored 0.290
-(measured before the question weights below). In a question the pairs of a word count 1/√n each, and a term with a digit three times when Korean, Japanese or
+(measured before the question weights below). In a question the pairs of a word count 1/√n each, and a term with a digit or a word of another script (three letters or more) three times when Korean, Japanese or
 Chinese stands beside it, so a number in a Korean sentence finds its passage. `WordTextAnalyzer` keeps every whitespace-delimited word as one term (the default
 before 0.93.0); register it, or your own analyzer, to change what a term is:
 

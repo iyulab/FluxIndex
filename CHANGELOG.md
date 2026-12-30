@@ -7,6 +7,13 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+### Changed
+- **Breaking by observation: a name in Latin letters counts in a Korean, Japanese or Chinese question.** `Lovell은 어디에 쓰나요` put passages that say
+  `어디에 쓰나요` before the one that holds the name. A word of another script of three letters or more now counts three times beside Korean, Japanese or
+  Chinese, as a term with a digit already did. A name that stands in one passage came first in 5 to 58 % of questions and now does in 93 to 100 %, on seven public
+  sets in the three languages; the ranking of their ordinary questions did not measurably fall. Keyword scores of such questions change, so set a `MinScore` of
+  your own again; indexes stay as they are.
+
 ### Fixed
 - **Graph search finds an entity whose name is spelled with other forms of the same characters.** An entity from a text with decomposed Hangul (macOS file names,
   some PDFs) or full-width letters was stored under that spelling: a question in the usual spelling did not find it, and a second document in the usual spelling

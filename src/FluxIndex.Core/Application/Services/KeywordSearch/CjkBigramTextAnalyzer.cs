@@ -44,10 +44,14 @@ public sealed class CjkBigramTextAnalyzer : ITextAnalyzer
     }
 
     /// <summary>
-    /// How much a term with a digit counts in a question that also holds Korean, Japanese or Chinese. One such term stands for
-    /// a whole number or code, against several bigrams for every word around it.
+    /// How much a name or number counts in a question that also holds Korean, Japanese or Chinese: a term with a digit, or a word of
+    /// another script of three characters or more. One such term stands for the whole word, against several bigrams for every
+    /// word around it.
     /// </summary>
-    internal const double NumberWeight = 3;
+    internal const double NameWeight = 3;
+
+    // Shorter words of another script are as often a unit or an abbreviation as a name.
+    private const int LeastNameLength = 3;
 
     /// <inheritdoc />
     public IEnumerable<string> Tokenize(string text) => SplitRuns(text).SelectMany(run => EmitRun(run.Scalars, run.IsCjk));
@@ -55,8 +59,8 @@ public sealed class CjkBigramTextAnalyzer : ITextAnalyzer
     /// <inheritdoc />
     /// <remarks>
     /// A run of n bigrams is one word's evidence seen n times over, so each counts 1/√n. In a question that holds such runs a
-    /// term with a digit counts <see cref="NumberWeight"/>: «A-1234가 뜨면 어떻게 하나요» has to find the passage with that number,
-    /// not one that says «어떻게 하나요». A question in Latin script alone has no weights.
+    /// name or number counts <see cref="NameWeight"/>: «A-1234가 뜨면 어떻게 하나요» has to find the passage with that number, and
+    /// «Lovell은 어디에 쓰나요» the one with that name, not one that says «어떻게 하나요». A question in Latin script alone has no weights.
     /// </remarks>
     public IEnumerable<QueryTerm> AnalyzeQuery(string query)
     {
@@ -67,7 +71,7 @@ public sealed class CjkBigramTextAnalyzer : ITextAnalyzer
         {
             var terms = EmitRun(scalars, isCjk);
             var weight = isCjk ? 1 / Math.Sqrt(terms.Length)
-                : mixed && scalars.Exists(s => Rune.IsDigit(Rune.GetRuneAt(s, 0))) ? NumberWeight
+                : mixed && (scalars.Count >= LeastNameLength || scalars.Exists(s => Rune.IsDigit(Rune.GetRuneAt(s, 0)))) ? NameWeight
                 : 1;
 
             foreach (var term in terms)

@@ -140,13 +140,14 @@ public class TextAnalyzerTests
     }
 
     [Fact]
-    public void AnalyzeQuery_CountsTheBigramsOfAWordTogether_AndANumberAmongThemMore()
+    public void AnalyzeQuery_CountsTheBigramsOfAWordTogether_AndANameOrNumberAmongThemMore()
     {
-        var terms = CjkBigramTextAnalyzer.Instance.AnalyzeQuery("서버실 A-1234 오류 log").ToList();
+        var terms = CjkBigramTextAnalyzer.Instance.AnalyzeQuery("서버실 A-1234 오류 Lovell은 7 kg AI").ToList();
 
         terms.Should().Equal(
             new QueryTerm("서버", 1 / Math.Sqrt(2)), new QueryTerm("버실", 1 / Math.Sqrt(2)),
-            new QueryTerm("1234", CjkBigramTextAnalyzer.NumberWeight), new QueryTerm("오류"), new QueryTerm("log"));
+            new QueryTerm("1234", CjkBigramTextAnalyzer.NameWeight), new QueryTerm("오류"),
+            new QueryTerm("lovell", CjkBigramTextAnalyzer.NameWeight), new QueryTerm("은"), new QueryTerm("kg"), new QueryTerm("ai"));
     }
 
     [Fact]
