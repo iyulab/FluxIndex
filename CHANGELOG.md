@@ -7,6 +7,10 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+---
+
+## [0.122.0] - 2026-12-31
+
 ### Added
 - **`KeywordFieldOptions.HeadingPathKey`** names the metadata key of the headings a chunk sits under, to score beside `title` and `file_name` when documents
   share one shape; the README shows the set.
