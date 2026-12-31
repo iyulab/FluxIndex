@@ -7,6 +7,9 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+### Dependencies
+- Re-pinned sibling package(s) `FileFlux` 0.78.0 -> 0.79.0.
+
 ---
 
 ## [0.122.0] - 2026-12-31
