@@ -27,6 +27,9 @@ internal static class HybridSearchOptionsMapper
         if (options.HybridCandidateCount is { } candidates)
             coreOptions.CandidateCount = candidates;
 
+        if (options.KeepLegHitsWithin is { } within)
+            coreOptions.KeepLegHitsWithin = within;
+
         // A similarity floor belongs on the vector leg. Compared with the fused score — rank-sized under
         // reciprocal rank fusion, about 0.016 at best — a similarity-sized threshold drops every result.
         coreOptions.VectorOptions.MinScore = options.MinSimilarity;

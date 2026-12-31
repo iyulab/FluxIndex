@@ -13,6 +13,9 @@ index replaces the in-memory BM25 leg. Over a Qdrant store without the builder: 
 Each leg brings `CandidateCount` candidates to the fusion (default 100; `SearchOptions.HybridCandidateCount` from the SDK) whatever
 `MaxResults`/`TopK` asks for, so a longer list keeps the order of a shorter one; asking for more than that widens the legs and can
 change it. The sqlite-vec store's own fusion (`INativeHybridSearch`) brings 100 too, without an option.
+Neither leg's own hits fall far: a leg's hit of rank r stands at position 5 × r at the latest, so an exact keyword match the vector leg missed
+is among the first five. `KeepLegHitsWithin` (on `HybridSearchOptions` and the SDK's `SearchOptions`) changes the 5; 0 orders by the fused score
+alone. A leg of weight 0 has no such claim, and the sqlite-vec store's own fusion always uses 5.
 `IHybridSearchService.SearchAsync` returns a `HybridSearchResponse`: `Results`, `Fusion` (the method, weights and who
 chose them) and `Legs` — for each leg whether it answered (`Completed` / `Failed` / `NotAvailable`, or `IndexEmpty` for
 a keyword index that holds no document), how many rows it gave and the exception that stopped it. `KeywordQuery` gives the keyword

@@ -143,6 +143,13 @@ public class SearchOptions
     public int? HybridCandidateCount { get; set; }
 
     /// <summary>
+    /// How far down a leg's own hits may fall in a hybrid search's list: the leg's hit of rank r stands at position r times
+    /// this at the latest. Unset keeps the service default (5); 0 orders by the fused score alone. See
+    /// <see cref="Core.Domain.Models.HybridSearchOptions.KeepLegHitsWithin"/>.
+    /// </summary>
+    public int? KeepLegHitsWithin { get; set; }
+
+    /// <summary>
     /// What a hybrid search does when one of its legs fails: answer from the other and report it in
     /// <see cref="SearchResponse.Legs"/> (the default), or throw
     /// <see cref="Core.Domain.Models.HybridSearchLegException"/>. When no leg that carries weight is left it throws either way.

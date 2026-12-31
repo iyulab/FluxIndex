@@ -9,6 +9,9 @@ namespace FluxIndex.Core.Application.Services;
 /// </summary>
 public static class HybridFusion
 {
+    /// <summary>The default of <see cref="HybridSearchOptions.KeepLegHitsWithin"/>.</summary>
+    public const int DefaultKeepLegHitsWithin = 5;
+
     /// <summary>
     /// Fuses the two legs with <paramref name="fusion"/> and stamps it on every row.
     /// </summary>
@@ -66,10 +69,12 @@ public static class HybridFusion
     /// <param name="minFusedScore">Rows below this fused score (prior included) are dropped.</param>
     /// <param name="documentPriors">A value in [-1, 1] per document id; null or empty adds nothing.</param>
     /// <param name="priorWeight">Scales every prior; finite and not negative.</param>
+    /// <param name="keepLegHitsWithin">Where a text leg's own hits stand at the latest
+    /// (<see cref="HybridSearchOptions.KeepLegHitsWithin"/>); 0 orders by the fused score alone.</param>
     /// <returns>Rows ordered by fused score (prior included), ranked from 1, each reporting its
     /// <see cref="HybridSearchResult.PriorContribution"/>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">A prior outside [-1, 1] or not finite, or a negative or non-finite
-    /// <paramref name="priorWeight"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A prior outside [-1, 1] or not finite, a negative or non-finite
+    /// <paramref name="priorWeight"/>, or a negative <paramref name="keepLegHitsWithin"/>.</exception>
     public static IReadOnlyList<HybridSearchResult> Fuse(
         IReadOnlyList<VectorSearchResult> vectorResults,
         IReadOnlyList<SparseSearchResult> sparseResults,
@@ -78,9 +83,11 @@ public static class HybridFusion
         int maxResults,
         double minFusedScore,
         IReadOnlyDictionary<string, double>? documentPriors,
-        double priorWeight)
+        double priorWeight,
+        int keepLegHitsWithin = DefaultKeepLegHitsWithin)
     {
         ValidatePriors(documentPriors, priorWeight);
+        ArgumentOutOfRangeException.ThrowIfNegative(keepLegHitsWithin);
         ArgumentNullException.ThrowIfNull(vectorResults);
         ArgumentNullException.ThrowIfNull(sparseResults);
         ArgumentNullException.ThrowIfNull(graphResults);
@@ -96,7 +103,10 @@ public static class HybridFusion
             rows = WithGraphLeg(rows, graphResults, fusion);
         if (documentPriors is { Count: > 0 })
             rows = WithPriors(rows, documentPriors, priorWeight * PriorUnit(fusion));
-        var fused = OrderAndLimitResults(rows, maxResults, minFusedScore);
+        // Product and HarmonicMean ask both legs to agree on a row, so one leg's own best has no claim there.
+        var fused = Rank(
+            rows.Where(r => r.FusedScore >= minFusedScore), maxResults,
+            AcceptsGraphLeg(fusion.Method) ? keepLegHitsWithin : 0);
         return WithConfidence(fused, vectorResults, sparseResults);
     }
 
@@ -607,17 +617,82 @@ public static class HybridFusion
         return Math.Clamp(confidence, 0.0, 1.0);
     }
 
-    private static ReadOnlyCollection<HybridSearchResult> OrderAndLimitResults(
-        IEnumerable<HybridSearchResult> results,
-        int maxResults,
-        double minFusedScore)
+    /// <summary>
+    /// Orders fused rows by <see cref="HybridSearchResult.FusedScore"/> and lets no text leg's own hit fall too far: the
+    /// leg's hit of rank r stands at position <paramref name="keepLegHitsWithin"/> × r at the latest. A row moved up for
+    /// that reports the fused score of the best row it now stands before, so the scores still fall down the list.
+    /// </summary>
+    /// <remarks>
+    /// A leg of weight 0 has no claim, and neither has a row the caller's prior pushed down. The order of the first rows does
+    /// not depend on <paramref name="maxResults"/>. When both legs want more positions than there are, the earlier deadline
+    /// goes first.
+    /// </remarks>
+    /// <param name="rows">The fused rows, in any order, with their ranks in the legs.</param>
+    /// <param name="maxResults">Rows to keep.</param>
+    /// <param name="keepLegHitsWithin">See above; 0 orders by the fused score alone.</param>
+    /// <returns>The rows in order, with <see cref="HybridSearchResult.FusedRank"/> from 1.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="keepLegHitsWithin"/> is negative.</exception>
+    public static IReadOnlyList<HybridSearchResult> Rank(
+        IEnumerable<HybridSearchResult> rows, int maxResults, int keepLegHitsWithin = DefaultKeepLegHitsWithin)
     {
-        return results
-            .Where(r => r.FusedScore >= minFusedScore)
-            .OrderByDescending(r => r.FusedScore)
-            .Take(maxResults)
-            .Select((result, index) => result with { FusedRank = index + 1 })
-            .ToList()
-            .AsReadOnly();
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentOutOfRangeException.ThrowIfNegative(keepLegHitsWithin);
+
+        var byScore = rows.OrderByDescending(r => r.FusedScore).ToList();
+        var order = keepLegHitsWithin == 0 ? byScore : KeepLegHits(byScore, maxResults, keepLegHitsWithin);
+        return order.Take(maxResults).Select((row, index) => row with { FusedRank = index + 1 }).ToList().AsReadOnly();
+    }
+
+    private static List<HybridSearchResult> KeepLegHits(List<HybridSearchResult> byScore, int maxResults, int within)
+    {
+        var due = byScore
+            .Select((row, index) => (Index: index, Deadline: Deadline(row, within)))
+            .Where(d => d.Deadline != long.MaxValue)
+            .OrderBy(d => d.Deadline)
+            .ToList();
+        var placed = new bool[byScore.Count];
+        var order = new List<HybridSearchResult>(Math.Min(maxResults, byScore.Count));
+        var next = 0;
+
+        while (order.Count < maxResults && order.Count < byScore.Count)
+        {
+            while (placed[next])
+                next++;
+            var index = MustPlaceNow(due, placed, order.Count + 1) ?? next;
+            placed[index] = true;
+            // byScore[next] is the best row still waiting: the row itself, or the best of those it is moved before.
+            order.Add(index == next ? byScore[index] : byScore[index] with { FusedScore = byScore[next].FusedScore });
+        }
+
+        return order;
+    }
+
+    // The waiting hit with the earliest deadline, when the hits due by some position fill every place left up to it.
+    private static int? MustPlaceNow(List<(int Index, long Deadline)> due, bool[] placed, int position)
+    {
+        int? first = null;
+        var waiting = 0;
+        foreach (var (index, deadline) in due)
+        {
+            if (placed[index])
+                continue;
+            first ??= index;
+            waiting++;
+            if (deadline < position + waiting)
+                return first;
+        }
+
+        return null;
+    }
+
+    private static long Deadline(HybridSearchResult row, int within)
+    {
+        if (row.PriorContribution < 0)
+            return long.MaxValue;
+        // A leg that did not bring the row has rank 0 or int.MaxValue.
+        var rank = Math.Min(
+            row.Fusion.VectorWeight > 0 && row.VectorRank > 0 ? row.VectorRank : int.MaxValue,
+            row.Fusion.SparseWeight > 0 && row.SparseRank > 0 ? row.SparseRank : int.MaxValue);
+        return rank == int.MaxValue ? long.MaxValue : (long)rank * within;
     }
 }

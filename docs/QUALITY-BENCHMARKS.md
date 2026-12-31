@@ -50,6 +50,20 @@ The wider legs cost time. Over the 43,293 MIRACL-ko passages the median search f
 candidates than with 10 on sqlite-vec (two runs), and 83 ms against 56 ms on PostgreSQL with an HNSW index, one search at a time
 and without the embedding of the question.
 
+**Keeping each leg's first hits (`KeepLegHitsWithin`, default 5 since 0.123).** The tables above were measured without it. A hit of rank r in
+one leg stands at position 5 × r at the latest. nDCG@10 with vector weight 0.6 for Korean and the default for English; paired 95% bootstrap intervals.
+
+| Set | 0 (off) | 5 | Difference |
+|---|---|---|---|
+| MIRACL-ko | 0.7257 | 0.7199 | −0.0058 [−0.0102, −0.0025] |
+| AutoRAG-ko | 0.9164 | 0.9164 | 0.0000 |
+| BEIR SciFact | 0.7062 | 0.7080 | +0.0018 [0.0000, +0.0045] |
+| BEIR NFCorpus | 0.3444 | 0.3455 | +0.0011 [−0.0009, +0.0030] |
+
+It is there for rows that read alike. In 2,400 made-up rows of eight tables, asked for one row by its number (120 questions), the row was among the first
+5 / 10 / 20 for 51 / 87 / 100 % of the questions without it and for 100 / 100 / 100 % with it. With vector weight 0.7 it was 24 / 33 / 61 % without.
+A bound of 3 or 2 costs prose more (MIRACL-ko −0.018 and −0.059).
+
 **Next to Lucene's BM25 (MIRACL-ko, the same 43,293 passages and 213 queries).** Anserini 2.4.0, the tool of MIRACL's own BM25
 baseline; brackets are 95% bootstrap intervals over the queries. [benchmarks/retrieval](../benchmarks/retrieval/README.md) has the
 scripts and commands.

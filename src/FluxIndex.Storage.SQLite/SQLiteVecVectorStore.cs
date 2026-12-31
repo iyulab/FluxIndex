@@ -1310,11 +1310,7 @@ public partial class SQLiteVecVectorStore : IVectorStore, IVectorStoreManager, I
             }
 
             // 4. RRF 점수로 정렬하여 반환
-            var finalResults = combinedResults
-                .OrderByDescending(r => r.FusedScore)
-                .Take(topK)
-                .Select((r, index) => r with { FusedRank = index + 1 })
-                .ToList();
+            var finalResults = FluxIndex.Core.Application.Services.HybridFusion.Rank(combinedResults, topK);
 
             LogHybridSearchCompleted(_logger, vectorResults.Count, ftsResults.Count, finalResults.Count);
 

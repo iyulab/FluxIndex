@@ -115,6 +115,23 @@ public class SQLiteVecNativeHybridScopeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheOnlyTextMatch_StandsAmongTheFirstFive_WhenManyRowsAreCloserByVector()
+    {
+        CITestHelper.SkipIfSqliteVecNotAvailable();
+        var ct = TestContext.Current.CancellationToken;
+        var store = _serviceProvider.GetRequiredService<IVectorStore>();
+        // 120 rows are nearer to the query than the one that holds the word, so the vector leg's 100 candidates miss it.
+        await store.StoreBatchAsync(Enumerable.Range(0, 121).Select(i => Chunk(
+            "table", i, [1f, i == 120 ? 2f : 0.001f * i, 0, 0, 0, 0, 0, 0],
+            i == 120 ? "contract kx7741" : $"contract number {i}")).ToList(), ct);
+
+        var rows = (await ((INativeHybridSearch)store).HybridSearchAsync(Query, "kx7741", topK: 10, vectorWeight: 0.7f, cancellationToken: ct)).ToList();
+
+        rows.Take(5).Select(r => r.Chunk.ChunkIndex).Should().Contain(120);
+        rows.Select(r => r.FusedScore).Should().BeInDescendingOrder();
+    }
+
+    [Fact]
     public async Task Unscoped_FusesChunksOfBothDocuments()
     {
         CITestHelper.SkipIfSqliteVecNotAvailable();

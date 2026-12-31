@@ -145,7 +145,7 @@ public partial class HybridSearchService : IHybridSearchService
 
             var fusedResults = HybridFusion.Fuse(
                 vectorResults, sparseResults, graphResults, fusion, options.MaxResults, options.MinFusedScore,
-                options.DocumentPriors, options.PriorWeight);
+                options.DocumentPriors, options.PriorWeight, options.KeepLegHitsWithin);
 
             stopwatch.Stop();
             LogHybridSearch12(_logger, fusedResults.Count, stopwatch.ElapsedMilliseconds);

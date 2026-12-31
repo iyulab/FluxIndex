@@ -74,6 +74,13 @@ public class HybridSearchOptionsMapperTests
             .Should().Be(new Core.Domain.Models.HybridSearchOptions().CandidateCount);
     }
 
+    [Fact]
+    public void FromSearchOptions_CarriesKeepLegHitsWithin_AndKeepsTheServiceDefaultWhenUnset()
+    {
+        HybridSearchOptionsMapper.FromSearchOptions(new SearchOptions { KeepLegHitsWithin = 0 }).KeepLegHitsWithin.Should().Be(0);
+        HybridSearchOptionsMapper.FromSearchOptions(new SearchOptions()).KeepLegHitsWithin.Should().Be(5);
+    }
+
     // === Metadata filters ===
     //
     // Vector-only search applied SearchOptions.MetadataFilters and the hybrid path dropped them, so

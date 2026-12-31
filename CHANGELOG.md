@@ -7,6 +7,18 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+### Added
+- **`HybridSearchOptions.KeepLegHitsWithin`** (`SearchOptions.KeepLegHitsWithin` from the SDK) says how far down a leg's own hits may fall in a hybrid
+  search; default 5, 0 turns it off. `HybridFusion.Rank` applies it to rows you fused yourself.
+
+### Changed
+- **Breaking by observation: a hybrid search keeps the first hits of each leg near the top.** A leg's hit of rank r now stands at position 5 × r at the
+  latest. Where rows read alike (table rows, records, part numbers) the exact keyword match that the vector leg missed sank under rows both legs held, since
+  0.118 brought 100 candidates a leg: in a made-up set of 2,400 table rows the row asked for by its number was among the first five for 51 % of the
+  questions and is now for all of them. On prose nDCG@10 changes by −0.006 (MIRACL-ko) to +0.002 (SciFact). A row moved up reports the fused score of
+  the best row it now stands before. The sqlite-vec store's own fusion does the same. **Migration**: none needed; set `KeepLegHitsWithin` to 0 for the
+  former order. `HybridFusion.Fuse` with priors has one more optional parameter, so code that calls it must be compiled again.
+
 ### Dependencies
 - Re-pinned sibling package(s) `FileFlux` 0.78.0 -> 0.79.0.
 - Re-pinned sibling package(s) `LMSupply.Embedder` 0.147.0 -> 0.148.0, `LMSupply.Generator` 0.147.0 -> 0.148.0, `LMSupply.Reranker` 0.147.0 -> 0.148.0.

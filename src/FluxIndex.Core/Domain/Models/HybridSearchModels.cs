@@ -13,7 +13,8 @@ public record HybridSearchResult
     public DocumentChunk Chunk { get; init; } = new();
 
     /// <summary>
-    /// 최종 융합 점수
+    /// 최종 융합 점수. A row that <see cref="HybridSearchOptions.KeepLegHitsWithin"/> moved up reports the score of the best row
+    /// it now stands before.
     /// </summary>
     public double FusedScore { get; init; }
 
@@ -164,9 +165,28 @@ public record HybridSearchOptions
     /// The candidates decide the ranking, not only its length: relative score fusion scales each leg's scores between the
     /// lowest and the highest candidate, and a row counts for both legs only when both brought it. So up to this many
     /// results, asking for more of them keeps the order of the ones above. A lower value makes the legs cheaper and the
-    /// ranking worse.
+    /// ranking worse. The deeper the legs, the closer together their upper scores lie after that scaling, and the less a hit
+    /// that only one leg brought is worth beside rows both brought; <see cref="KeepLegHitsWithin"/> bounds that.
     /// </remarks>
     public int CandidateCount { get; set; } = 100;
+
+    /// <summary>
+    /// How far down a text leg's own hits may fall in the fused list: the leg's hit of rank r stands at position
+    /// <c>KeepLegHitsWithin × r</c> at the latest, so each leg's first hit is among the first five, its second among the first
+    /// ten. Default 5; 0 orders by the fused score alone. A negative value throws <see cref="ArgumentOutOfRangeException"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Where rows read alike (table rows, records, part numbers) the vector leg cannot tell them apart, and the keyword leg's
+    /// exact match, missing from the vector leg, would sink under rows that both legs hold.
+    /// </para>
+    /// <para>
+    /// A row moved up reports the <see cref="HybridSearchResult.FusedScore"/> of the best row it now stands before. It does not
+    /// apply to a leg of weight 0, to a row a negative <see cref="DocumentPriors"/> value pushed down, to a row under
+    /// <see cref="MinFusedScore"/>, to the graph leg, or to Product and HarmonicMean, which keep only rows both legs found.
+    /// </para>
+    /// </remarks>
+    public int KeepLegHitsWithin { get; set; } = Application.Services.HybridFusion.DefaultKeepLegHitsWithin;
 
     /// <summary>
     /// How the two legs are fused. Null (the default) lets the service choose per query — Dynamic Alpha Tuning when
