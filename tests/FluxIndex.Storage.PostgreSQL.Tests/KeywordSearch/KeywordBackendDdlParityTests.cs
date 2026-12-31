@@ -51,7 +51,8 @@ public class KeywordBackendDdlParityTests
             RegexOptions.IgnoreCase | RegexOptions.Singleline).Cast<Match>())
         {
             var columns = new List<string>();
-            foreach (var line in match.Groups["body"].Value.Split(','))
+            // A constraint's column list holds commas of its own, and what it lists is not declared there.
+            foreach (var line in Regex.Replace(match.Groups["body"].Value, @"\([^()]*\)", string.Empty).Split(','))
             {
                 var trimmed = line.Trim();
                 if (trimmed.Length == 0)
