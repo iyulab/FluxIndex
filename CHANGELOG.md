@@ -9,6 +9,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ### Dependencies
 - Re-pinned sibling package(s) `FileFlux` 0.78.0 -> 0.79.0.
+- Re-pinned sibling package(s) `LMSupply.Embedder` 0.147.0 -> 0.148.0, `LMSupply.Generator` 0.147.0 -> 0.148.0, `LMSupply.Reranker` 0.147.0 -> 0.148.0.
 
 ---
 
