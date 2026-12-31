@@ -1,5 +1,6 @@
 using FileFlux;
 using FileFlux.Core;
+using FluxIndex.Core.Application.Services.KeywordSearch;
 using FluxIndex.Core.Domain.Entities;
 using FluxIndex.Core.Application.Interfaces;
 using MetadataSchema = FluxIndex.Core.Application.Models.MetadataSchema;
@@ -418,7 +419,7 @@ public partial class FileFluxIntegration
         // These fields enable source citation display in RAG responses
         // ============================================================
         fluxChunk.Metadata["documentId"] = documentId;
-        fluxChunk.Metadata["fileName"] = Path.GetFileName(filePath);
+        fluxChunk.Metadata[KeywordFieldOptions.FileNameKey] = Path.GetFileName(filePath);
         fluxChunk.Metadata["filePath"] = filePath;
         fluxChunk.Metadata["chunkIndex"] = chunkIndex;
 
@@ -508,7 +509,7 @@ public partial class FileFluxIntegration
         // Map HeadingPath for hierarchical navigation (FileFlux 0.4.0+)
         if (fileFluxChunk.Location?.HeadingPath?.Count > 0)
         {
-            fluxChunk.Metadata["ff_heading_path"] = string.Join(" > ", fileFluxChunk.Location.HeadingPath);
+            fluxChunk.Metadata[KeywordFieldOptions.HeadingPathKey] = string.Join(" > ", fileFluxChunk.Location.HeadingPath);
             fluxChunk.Metadata["ff_heading_depth"] = fileFluxChunk.Location.HeadingPath.Count;
         }
 

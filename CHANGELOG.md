@@ -5,6 +5,20 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Breaking by observation: chunks indexed through the FileFlux integration carry `file_name` and `heading_path`**, the names the keyword leg reads
+  (`KeywordFieldOptions.FileNameKey`, `HeadingPathKey`), in place of `fileName` and `ff_heading_path`. A search on the file name found nothing in such chunks, and
+  a heading field added to `KeywordFieldOptions` stayed empty. `MetadataHelper.StandardKeys.FileName` is `file_name` too. **Migration**: read and filter by the new
+  names, and index the files again.
+
+### Fixed
+- **`UseFileFlux()` and `AddFileFluxIntegration()` work without an `ITextCompletionService`.** Indexing a file failed because the adapter to that service was
+  registered whether or not there was one. Files are now parsed, chunked and indexed, with no LLM step.
+
+---
+
 ## [0.123.0] - 2027-01-01
 
 ### Added

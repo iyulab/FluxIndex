@@ -1,6 +1,7 @@
 using FileFlux;
 using FileFlux.Core;
 using FileFlux.Domain;
+using Flux.Abstractions;
 using FluxIndex.Core.Application.Interfaces;
 using MetadataSchema = FluxIndex.Core.Application.Models.MetadataSchema;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +17,9 @@ public static class FileFluxServiceCollectionExtensions
     /// <summary>
     /// Adds FileFlux integration services to the service collection
     /// </summary>
+    /// <remarks>
+    /// An <see cref="ITextCompletionService"/> is optional: without one, files are parsed, chunked and indexed with no LLM step.
+    /// </remarks>
     /// <param name="services">Service collection</param>
     /// <param name="configureOptions">Optional configuration action for FileFlux options</param>
     /// <returns>Service collection for chaining</returns>
@@ -26,8 +30,13 @@ public static class FileFluxServiceCollectionExtensions
 
         // Register FluxIndex's text completion adapter for FileFlux
         // This adapter bridges FluxIndex's ITextCompletionService to FileFlux's IDocumentAnalysisService interface
-        // FileFlux will use FluxIndex's OpenAI implementation for all LLM-based operations
-        services.AddScoped<IFileFluxDocumentAnalysisService, FluxIndexTextCompletionAdapter>();
+        // FileFlux will use FluxIndex's OpenAI implementation for all LLM-based operations.
+        // Without a completion service there is no adapter: FileFlux asks for the service with GetService and runs its LLM steps
+        // only when there is one, so files are parsed, chunked and indexed all the same.
+        services.AddScoped<IFileFluxDocumentAnalysisService>(static provider =>
+            provider.GetService<ITextCompletionService>() is null
+                ? null!
+                : ActivatorUtilities.CreateInstance<FluxIndexTextCompletionAdapter>(provider));
 
         // LLM refinement: AddFileFlux() registers FileFlux's own ILlmRefiner, which reads the IDocumentAnalysisService above.
 

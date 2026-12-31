@@ -17,7 +17,7 @@ public static class MetadataHelper
     public static class StandardKeys
     {
         public const string DocumentId = "documentId";
-        public const string FileName = "fileName";
+        public const string FileName = "file_name";
         public const string FilePath = "filePath";
         public const string Title = "title";
         public const string ChunkIndex = "chunkIndex";

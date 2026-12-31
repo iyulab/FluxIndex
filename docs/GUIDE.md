@@ -580,6 +580,10 @@ var fileFlux = provider.GetRequiredService<FileFluxIntegration>();
 await fileFlux.ProcessAndIndexAsync("document.pdf");
 ```
 
+No `ITextCompletionService` is needed: with one registered, FileFlux can also run its LLM steps (`options.EnableLlmRefine`).
+Each chunk carries `title`, `file_name` and `heading_path`, the names `KeywordFieldOptions` reads; page and time positions are in
+`pageNumber`, `ff_start_page`/`ff_end_page` and `ff_start_seconds`/`ff_end_seconds`.
+
 ---
 
 ## Search
