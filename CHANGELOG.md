@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.123.0] - 2027-01-01
 
 ### Added
 - **`HybridSearchOptions.KeepLegHitsWithin`** (`SearchOptions.KeepLegHitsWithin` from the SDK) says how far down a leg's own hits may fall in a hybrid
