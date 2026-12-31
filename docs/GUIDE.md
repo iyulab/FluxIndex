@@ -195,6 +195,23 @@ On the in-memory path the index holds only what the current process indexed, so 
 keyword leg contributes nothing and hybrid search ranks by vectors alone. The response says so: the
 keyword leg reports `HybridLegStatus.IndexEmpty`, and a warning is logged.
 
+**A large PostgreSQL index made before 0.122.0 can search faster.** Ranking reads a common word's postings from the primary key
+alone; the key of an older index lacks two columns, so each posting costs a page of the table too. On an index of 3 million
+passages the median search took about 0.7 s with such a key and 2 s without. New indexes have it. For an existing one, run this as the owner of the tables,
+outside a transaction. Searching and indexing go on during the build; the swap takes a moment:
+
+```sql
+CREATE UNIQUE INDEX CONCURRENTLY bm25_postings_cover ON bm25_postings (term_id, chunk_id) INCLUDE (term_frequency, document_length);
+ALTER TABLE bm25_postings DROP CONSTRAINT bm25_postings_pkey, ADD CONSTRAINT bm25_postings_pkey PRIMARY KEY USING INDEX bm25_postings_cover;
+
+CREATE UNIQUE INDEX CONCURRENTLY bm25_field_postings_cover ON bm25_field_postings (term_id, chunk_id, field) INCLUDE (term_frequency, field_length, document_length);
+ALTER TABLE bm25_field_postings DROP CONSTRAINT bm25_field_postings_pkey, ADD CONSTRAINT bm25_field_postings_pkey PRIMARY KEY USING INDEX bm25_field_postings_cover;
+
+VACUUM ANALYZE bm25_postings, bm25_field_postings;
+```
+
+The build needs free space for a second key (about 13 % larger than the old one, which goes away with the swap).
+
 **Ranking is identical across the SQL backends.** The scoring, the tokenizer and the schema are one
 shared implementation; each backend supplies only its SQL dialect. Scores are therefore comparable
 between SQLite and PostgreSQL, and a defect fixed in one is fixed in both.

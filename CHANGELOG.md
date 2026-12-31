@@ -7,6 +7,12 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+### Changed
+- **A keyword search in a large PostgreSQL index reads a common word's postings without visiting the table.** The primary keys of `bm25_postings` and
+  `bm25_field_postings` now hold the columns the ranking reads. On 3 million passages the median search took about 0.7 s instead of 2 s; writing took the same
+  time in our measurement and the key is about 13 % larger. New indexes get it. An existing index keeps its key and works as before, with one
+  information line in the log; the guide has the statements that rebuild it while the index stays in use.
+
 ### Dependencies
 - Re-pinned sibling package(s) `LMSupply.Embedder` 0.146.0 -> 0.147.0, `LMSupply.Generator` 0.146.0 -> 0.147.0, `LMSupply.Reranker` 0.146.0 -> 0.147.0.
 - Re-pinned `StackExchange.Redis` 3.4.35 -> 3.6.0, `Qdrant.Client` 1.20.0 -> 1.21.0, `Spectre.Console` 0.57.2 -> 0.58.0 (`FluxIndex.CLI`).

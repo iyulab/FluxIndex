@@ -25,6 +25,7 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
     private readonly Func<DbConnection> _connect;
     private readonly bool _autoMigrate;
     private bool _schemaGapsWarned;
+    private bool _notCoveringLogged;
 
     /// <summary>
     /// Creates the service from the configured PostgreSQL options. With <see cref="PostgreSQLOptions.AutoMigrate"/> off
@@ -123,6 +124,11 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
     /// same 2,000 chunks). A table created by an earlier release is converted once on first open; the column type
     /// does not change, so only its unique index is rebuilt.
     /// </para>
+    /// <para>
+    /// The primary keys of the two posting tables carry the columns the ranking reads, so a term's postings come from the
+    /// key alone. Without them every posting is another page of the table. A key made by an earlier release is left as it is:
+    /// rebuilding it locks the table for as long as it takes, minutes for millions of chunks. <see cref="LogKeysNotCovering"/> says so.
+    /// </para>
     /// </summary>
     protected override string SchemaDdl => """
         CREATE TABLE IF NOT EXISTS bm25_terms (
@@ -136,7 +142,7 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
             chunk_id text NOT NULL,
             term_frequency integer NOT NULL,
             document_length integer NOT NULL,
-            PRIMARY KEY (term_id, chunk_id)
+            PRIMARY KEY (term_id, chunk_id) INCLUDE (term_frequency, document_length)
         );
 
         CREATE TABLE IF NOT EXISTS bm25_field_postings (
@@ -146,7 +152,7 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
             term_frequency integer NOT NULL,
             field_length integer NOT NULL,
             document_length integer NOT NULL,
-            PRIMARY KEY (term_id, chunk_id, field)
+            PRIMARY KEY (term_id, chunk_id, field) INCLUDE (term_frequency, field_length, document_length)
         );
 
         CREATE TABLE IF NOT EXISTS bm25_chunks (
@@ -364,7 +370,14 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
     /// </remarks>
     protected override async Task ExecuteSchemaDdlAsync(DbConnection connection, CancellationToken cancellationToken)
     {
-        var (missing, outdated) = await ReadSchemaGapsAsync(connection, cancellationToken).ConfigureAwait(false);
+        var (missing, outdated, notCovering) = await ReadSchemaGapsAsync(connection, cancellationToken).ConfigureAwait(false);
+        if (notCovering.Count > 0 && !_notCoveringLogged)
+        {
+            _notCoveringLogged = true;
+            var tables = string.Join(", ", notCovering);
+            LogKeysNotCovering(Logger, tables);
+        }
+
         if (missing.Count == 0 && outdated.Count == 0)
             return;
 
@@ -393,14 +406,15 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
 
     /// <summary>
     /// What <see cref="SchemaDdl"/> would change: <c>Missing</c> relations and columns, without which statements fail, and
-    /// <c>Outdated</c> parts (indexes, the term collation) that only cost time.
+    /// <c>Outdated</c> parts (indexes, the term collation) that only cost time. <c>NotCovering</c> names the posting tables whose
+    /// primary key an earlier release made, which it does not change.
     /// </summary>
     /// <remarks>
     /// While this service may create the schema it looks in <c>current_schema()</c>, where the DDL would create it: an
     /// index another application keeps further down the search path is not this one's. When it may not, the tables its
     /// statements resolve to are the ones that count, wherever the search path finds them.
     /// </remarks>
-    private async Task<(List<string> Missing, List<string> Outdated)> ReadSchemaGapsAsync(DbConnection connection, CancellationToken cancellationToken)
+    private async Task<(List<string> Missing, List<string> Outdated, List<string> NotCovering)> ReadSchemaGapsAsync(DbConnection connection, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -411,23 +425,28 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
                 FROM scope, unnest(@columns) WITH ORDINALITY AS u(c, position)
             )
             SELECT * FROM (
-                SELECT true AS required, CASE WHEN relation IS NULL THEN split_part(name, '.', 1) ELSE name END AS name, min(position) AS position
+                SELECT 0 AS kind, CASE WHEN relation IS NULL THEN split_part(name, '.', 1) ELSE name END AS name, min(position) AS position
                 FROM columns
                 WHERE relation IS NULL
                    OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = relation AND attname = attribute AND NOT attisdropped)
                 GROUP BY 1, 2
                 UNION ALL
-                SELECT false, i, 1000 + position
+                SELECT 1, i, 1000 + position
                 FROM scope, unnest(@indexes) WITH ORDINALITY AS u(i, position)
                 WHERE to_regclass(prefix || i) IS NULL
                 UNION ALL
-                SELECT false, 'bm25_terms.term COLLATE "C"', 2000
+                SELECT 1, 'bm25_terms.term COLLATE "C"', 2000
                 FROM columns JOIN pg_attribute ON attrelid = relation AND attname = attribute
                 WHERE name = 'bm25_terms.term' AND attcollation <> 'pg_catalog."C"'::regcollation
                 UNION ALL
-                SELECT false, 'idx_bm25_terms_term (redundant, to be dropped)', 2001
+                SELECT 1, 'idx_bm25_terms_term (redundant, to be dropped)', 2001
                 FROM scope
                 WHERE to_regclass(prefix || 'idx_bm25_terms_term') IS NOT NULL
+                UNION ALL
+                SELECT 2, t, 3000
+                FROM scope, unnest(ARRAY['bm25_postings', 'bm25_field_postings']) AS t
+                JOIN pg_index ON indrelid = to_regclass((SELECT prefix FROM scope) || t) AND indisprimary
+                WHERE indnatts = indnkeyatts
             ) AS gaps
             ORDER BY position
             """;
@@ -437,11 +456,15 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
 
         var missing = new List<string>();
         var outdated = new List<string>();
+        var notCovering = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            (reader.GetBoolean(0) ? missing : outdated).Add(reader.GetString(1));
+        {
+            var part = reader.GetInt32(0) switch { 0 => missing, 1 => outdated, _ => notCovering };
+            part.Add(reader.GetString(1));
+        }
 
-        return (missing, outdated);
+        return (missing, outdated, notCovering);
     }
 
     /// <summary>
@@ -456,6 +479,9 @@ public sealed partial class PostgresKeywordSearchService : RelationalKeywordSear
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL keyword index works but its schema is behind this release and automatic migration is off: {Outdated}")]
     private static partial void LogSchemaOutdated(ILogger logger, string outdated);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The primary key of {Tables} was made by an earlier release and does not hold the columns keyword ranking reads. Searches work; on a large index they are slower than they could be. The guide (The keyword index) has the statements that rebuild it while the index stays in use")]
+    private static partial void LogKeysNotCovering(ILogger logger, string tables);
 
     private protected override bool RanksInDatabase => true;
 

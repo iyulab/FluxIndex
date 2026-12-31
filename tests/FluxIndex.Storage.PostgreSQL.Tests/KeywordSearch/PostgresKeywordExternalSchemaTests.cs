@@ -140,15 +140,65 @@ public sealed class PostgresKeywordExternalSchemaTests : IAsyncLifetime
     {
         using (var owner = Keyword(_owner)) await owner.EnsureSchemaAsync(Ct);
         await ExecuteAsync("DROP INDEX idx_bm25_chunks_document; ALTER TABLE bm25_terms ALTER COLUMN term TYPE text COLLATE \"default\"");
-        var logger = new WarningLogger();
+        var logger = new LevelLogger(LogLevel.Warning);
 
         using (var app = Keyword(_app, autoMigrate: false, logger))
             await app.IndexChunksAsync([DocumentChunk.Create("doc", "a searchable word", 0, 1)], Ct);
 
-        logger.Warnings.Should().ContainSingle().Which.Should().Contain("idx_bm25_chunks_document").And.Contain("COLLATE \"C\"");
+        logger.Messages.Should().ContainSingle().Which.Should().Contain("idx_bm25_chunks_document").And.Contain("COLLATE \"C\"");
 
         using (var owner = Keyword(_owner)) await owner.EnsureSchemaAsync(Ct);
         (await ScalarAsync("SELECT to_regclass('idx_bm25_chunks_document') IS NOT NULL")).Should().Be(true);
+    }
+
+    /// <summary>
+    /// The ranking reads postings from the primary key alone. A key without the columns it reads is used as it is and named in
+    /// the log, and the statements in the guide rebuild it.
+    /// </summary>
+    [Fact]
+    public async Task A_posting_key_of_an_earlier_release_works_is_named_once_and_the_guides_statements_rebuild_it()
+    {
+        using (var owner = Keyword(_owner))
+            await owner.IndexChunksAsync([DocumentChunk.Create("doc", "a searchable word", 0, 1)], Ct);
+        (await CoveringKeysAsync()).Should().Be(2, "a new schema has them");
+        await ExecuteAsync(
+            "ALTER TABLE bm25_postings DROP CONSTRAINT bm25_postings_pkey, ADD PRIMARY KEY (term_id, chunk_id); " +
+            "ALTER TABLE bm25_field_postings DROP CONSTRAINT bm25_field_postings_pkey, ADD PRIMARY KEY (term_id, chunk_id, field)");
+        var logger = new LevelLogger(LogLevel.Information);
+
+        using (var old = Keyword(_owner, logger: logger))
+        {
+            (await old.SearchAsync("searchable", cancellationToken: Ct)).Should().ContainSingle();
+            await old.IndexChunksAsync([DocumentChunk.Create("doc-2", "another searchable word", 0, 1)], Ct);
+        }
+
+        logger.Messages.Where(m => m.Contains("primary key", StringComparison.Ordinal)).Should().ContainSingle()
+            .Which.Should().Contain("bm25_postings, bm25_field_postings");
+        (await CoveringKeysAsync()).Should().Be(0, "nothing is rebuilt unasked");
+
+        // One at a time: an index cannot be built concurrently inside a transaction, and several statements in one command are one.
+        foreach (var statement in GuideStatements())
+            await ExecuteAsync(statement);
+
+        (await CoveringKeysAsync()).Should().Be(2);
+        logger.Messages.Clear();
+        using var rebuilt = Keyword(_owner, logger: logger);
+        (await rebuilt.SearchAsync("searchable", cancellationToken: Ct)).Should().HaveCount(2);
+        logger.Messages.Should().NotContain(m => m.Contains("primary key", StringComparison.Ordinal));
+    }
+
+    private async Task<long> CoveringKeysAsync() => (long)(await ScalarAsync(
+        "SELECT count(*) FROM pg_index WHERE indisprimary AND indnatts > indnkeyatts AND indrelid IN ('bm25_postings'::regclass, 'bm25_field_postings'::regclass)"))!;
+
+    private static string[] GuideStatements()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "docs", "GUIDE.md")))
+            root = root.Parent;
+        var guide = File.ReadAllText(Path.Combine(root!.FullName, "docs", "GUIDE.md"));
+        var start = guide.IndexOf("CREATE UNIQUE INDEX CONCURRENTLY bm25_postings_cover", StringComparison.Ordinal);
+        return guide[start..guide.IndexOf("```", start, StringComparison.Ordinal)]
+            .Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
     }
 
     /// <summary>One schema per application, "public" still on the path: the index in "public" belongs to somebody else.</summary>
@@ -218,9 +268,9 @@ public sealed class PostgresKeywordExternalSchemaTests : IAsyncLifetime
         return await command.ExecuteScalarAsync(Ct);
     }
 
-    private sealed class WarningLogger : ILogger<PostgresKeywordSearchService>
+    private sealed class LevelLogger(LogLevel level) : ILogger<PostgresKeywordSearchService>
     {
-        public List<string> Warnings { get; } = [];
+        public List<string> Messages { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -228,8 +278,8 @@ public sealed class PostgresKeywordExternalSchemaTests : IAsyncLifetime
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (logLevel == LogLevel.Warning)
-                Warnings.Add(formatter(state, exception));
+            if (logLevel == level)
+                Messages.Add(formatter(state, exception));
         }
     }
 }
