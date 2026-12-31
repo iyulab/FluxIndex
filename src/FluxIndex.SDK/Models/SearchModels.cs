@@ -110,6 +110,12 @@ public class SearchOptions
     public int? RerankMaxContentLength { get; set; }
 
     /// <summary>
+    /// Gives the reranker the headings a chunk sits under (<c>heading_path</c> in its metadata) before the chunk's text. On by default;
+    /// the returned content is unchanged. Read only when <see cref="UseReranker"/> is set.
+    /// </summary>
+    public bool RerankIncludeHeadings { get; set; } = true;
+
+    /// <summary>
     /// Weight of the vector leg when the search runs hybrid. Unset: the hybrid search service chooses it per query.
     /// </summary>
     public float? VectorWeight { get; set; }

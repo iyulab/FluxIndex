@@ -451,7 +451,15 @@ public partial class Retriever
         }
 
         var reranked = await _reranker!.RerankAsync(
-            query, candidates, new RerankOptions { TopN = topK, MaxContentLength = options.RerankMaxContentLength }, cancellationToken);
+            query,
+            candidates,
+            new RerankOptions
+            {
+                TopN = topK,
+                MaxContentLength = options.RerankMaxContentLength,
+                IncludeHeadings = options.RerankIncludeHeadings,
+            },
+            cancellationToken);
 
         var ordered = new List<SearchResult>(topK);
         foreach (var item in reranked.OrderBy(r => r.NewRank).ThenByDescending(r => r.RerankScore))

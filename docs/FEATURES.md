@@ -115,8 +115,11 @@ is `null` by default (no threshold) and is compared on the reranker's own scale 
 relevant documents below zero, so pick the number for the reranker you registered. Both built-in registrations
 answer between 0 and 1: `AddOpenAICompatibleReranker` takes a `ScoreScale` (`Auto` by default — a response with any
 value outside [0, 1] is read as logits and mapped through a sigmoid; `Logit` / `Probability` say it outright), so a
-threshold keeps its meaning whether the endpoint is a hosted API or a llama.cpp server. The reranker reads the whole
-chunk; `SearchOptions.RerankMaxContentLength` (`RerankOptions.MaxContentLength`) cuts each candidate to that many
+threshold keeps its meaning whether the endpoint is a hosted API or a llama.cpp server. The reranker reads the headings
+the chunk sits under (`heading_path` in its metadata, those the chunk already holds left out) and then the whole chunk, because later
+chunks carry no title or date of their own; the returned content is unchanged and `SearchOptions.RerankIncludeHeadings = false`
+(`RerankOptions.IncludeHeadings`) turns it off. A reranker of your own that does not extend `RerankerBase` gets the same text from
+`RankText.Compose(content, metadata)`. `SearchOptions.RerankMaxContentLength` (`RerankOptions.MaxContentLength`) cuts each candidate to that many
 characters when you want to bound latency or cost.
 
 ## Graph traversal

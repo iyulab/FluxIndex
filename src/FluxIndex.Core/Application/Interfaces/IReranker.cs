@@ -88,6 +88,13 @@ public class RerankOptions
     /// input longer than its model takes instead of truncating it.
     /// </summary>
     public int? MaxContentLength { get; set; }
+
+    /// <summary>
+    /// Puts the headings a candidate sits under (<c>heading_path</c> in its metadata) before its text for the model, except those the
+    /// text already holds; <see cref="MaxContentLength"/> counts them. On by default. The content of the results stays the
+    /// candidate's own. An <see cref="IReranker"/> that does not extend <c>RerankerBase</c> applies it itself.
+    /// </summary>
+    public bool IncludeHeadings { get; set; } = true;
 }
 
 /// <summary>

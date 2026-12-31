@@ -1,4 +1,5 @@
 using FluxIndex.Core.Application.Interfaces;
+using FluxIndex.Core.Application.Services.Reranking;
 
 namespace FluxIndex.Core.Application.Services.Base;
 
@@ -56,7 +57,8 @@ public abstract class RerankerBase : IReranker
 
         // Prepare documents for reranking
         var documents = candidateList
-            .Select(c => opts.MaxContentLength is { } max ? TruncateContent(c.Content, max) : c.Content)
+            .Select(c => opts.IncludeHeadings ? RankText.Compose(c.Content, c.Metadata) : c.Content)
+            .Select(text => opts.MaxContentLength is { } max ? TruncateContent(text, max) : text)
             .ToList();
 
         // Call provider-specific reranking

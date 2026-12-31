@@ -87,6 +87,24 @@ public class RetrieverRerankerTests
     }
 
     [Fact]
+    public async Task TheHeadingsOfAnIndexedChunk_ReachTheReranker_AndTheOptionThatDropsThem()
+    {
+        var reranker = new ReversingReranker();
+        var context = await BuildAsync(reranker);
+        var ct = TestContext.Current.CancellationToken;
+        await context.Indexer.IndexDocumentAsync(
+            "retention of pumps", "doc-headed", new Dictionary<string, object> { ["heading_path"] = "Week 47 > Open items" }, ct);
+        var options = new SearchOptions { TopK = 7, UseReranker = true, UseHybridSearch = false, MinSimilarity = -1f };
+
+        await context.Retriever.SearchAsync("retention", options, ct);
+        options.RerankIncludeHeadings = false;
+        await context.Retriever.SearchAsync("retention", options, ct);
+
+        reranker.HeadingPaths.Should().Contain("Week 47 > Open items");
+        reranker.IncludeHeadings.Should().Equal(true, false);
+    }
+
+    [Fact]
     public async Task ARegisteredReranker_IsNotCalled_UnlessTheSearchAsksForIt()
     {
         var reranker = new ReversingReranker();
@@ -113,6 +131,8 @@ public class RetrieverRerankerTests
     private sealed class ReversingReranker : IReranker
     {
         public List<(string Query, int CandidateCount, int TopN, int? MaxContentLength)> Calls { get; } = [];
+        public List<string?> HeadingPaths { get; } = [];
+        public List<bool?> IncludeHeadings { get; } = [];
 
         public Task<IEnumerable<RerankResult>> RerankAsync(
             string query,
@@ -121,6 +141,8 @@ public class RetrieverRerankerTests
             CancellationToken cancellationToken = default)
         {
             var list = candidates.ToList();
+            HeadingPaths.AddRange(list.Select(c => c.Metadata?.GetValueOrDefault("heading_path")?.ToString()));
+            IncludeHeadings.Add(options?.IncludeHeadings);
             Calls.Add((query, list.Count, options?.TopN ?? -1, options?.MaxContentLength));
             var results = list
                 .OrderByDescending(c => c.InitialRank)

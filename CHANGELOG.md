@@ -7,7 +7,15 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+### Added
+- **`KeywordFieldOptions.HeadingPathKey`** names the metadata key of the headings a chunk sits under, to score beside `title` and `file_name` when documents
+  share one shape; the README shows the set.
+
 ### Changed
+- **Breaking by observation: a reranker reads the headings a chunk sits under before the chunk.** Later chunks carry no title or date, so the chunks of
+  documents of one shape read alike and the right one could not be put first. Headings the chunk already holds are left out, chunks without
+  `heading_path` and the returned content are unchanged. **Migration**: rerank scores of chunks with headings change, so set a score threshold again, or set
+  `SearchOptions.RerankIncludeHeadings` (`RerankOptions.IncludeHeadings`) to `false`. A reranker that does not extend `RerankerBase` can use `RankText.Compose`.
 - **A keyword search in a large PostgreSQL index reads a common word's postings without visiting the table.** The primary keys of `bm25_postings` and
   `bm25_field_postings` now hold the columns the ranking reads. On 3 million passages the median search took about 0.7 s instead of 2 s; writing took the same
   time in our measurement and the key is about 13 % larger. New indexes get it. An existing index keeps its key and works as before, with one

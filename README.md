@@ -400,6 +400,18 @@ services.AddSingleton(new KeywordFieldOptions
 services.AddSingleton(KeywordFieldOptions.None);      // body-only, the behavior before 0.42.0
 ```
 
+When documents share one shape (a report for each week), only the first chunk of each says which one it is. Score the headings
+a chunk sits under too, which FluxFeed and the FileFlux integration write as `heading_path`:
+
+```csharp
+services.AddSingleton(new KeywordFieldOptions
+{
+    Fields = [new KeywordField("title"), new KeywordField("file_name"), new KeywordField(KeywordFieldOptions.HeadingPathKey)]
+});
+```
+
+It is not in the default set because adding a field re-tokenizes an existing index on its next open.
+
 The index path and the query path share one instance, and fields are analyzed by the same
 `ITextAnalyzer` as the body. Field postings live in their own relation, created on first use, so an
 existing database needs no migration and ranks exactly as before until its chunks are re-indexed;

@@ -45,6 +45,13 @@ public sealed class KeywordFieldOptions
     /// <summary>Metadata key of the default file-name field.</summary>
     public const string FileNameKey = "file_name";
 
+    /// <summary>
+    /// Metadata key of the headings a chunk sits under, joined with <c>" > "</c>. Not scored by default: adding it to
+    /// <see cref="Fields"/> re-tokenizes an existing index on its next open. Recommended where documents share one shape and only
+    /// their headings tell them apart. A reranker reads it without being asked (see <see cref="Reranking.RankText"/>).
+    /// </summary>
+    public const string HeadingPathKey = "heading_path";
+
     private readonly IReadOnlyList<KeywordField> _fields = [new(TitleKey), new(FileNameKey)];
 
     /// <summary>Body-only indexing: no metadata field is scored.</summary>
