@@ -10,6 +10,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ### Dependencies
 - Re-pinned sibling package(s) `LMSupply.Embedder` 0.146.0 -> 0.147.0, `LMSupply.Generator` 0.146.0 -> 0.147.0, `LMSupply.Reranker` 0.146.0 -> 0.147.0.
 - Re-pinned `StackExchange.Redis` 3.4.35 -> 3.6.0, `Qdrant.Client` 1.20.0 -> 1.21.0, `Spectre.Console` 0.57.2 -> 0.58.0 (`FluxIndex.CLI`).
+- Re-pinned sibling package(s) `FileFlux` 0.77.0 -> 0.78.0.
 
 ---
 

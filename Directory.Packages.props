@@ -80,7 +80,7 @@
   </ItemGroup>
   <!-- Document Processing & Quality -->
   <ItemGroup>
-    <PackageVersion Include="FileFlux" Version="0.77.0" />
+    <PackageVersion Include="FileFlux" Version="0.78.0" />
     <PackageVersion Include="FluxImprover" Version="0.27.0" />
   </ItemGroup>
   <!-- Testing Packages (xUnit v3 / Microsoft.Testing.Platform) -->
