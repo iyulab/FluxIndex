@@ -15,6 +15,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ### Dependencies
 - Re-pinned sibling package(s) `FluxGuard.Remote` 0.33.0 -> 0.34.0.
 - Re-pinned sibling package(s) `FluxImprover` 0.27.0 -> 0.28.0.
+- Re-pinned sibling package(s) `FileFlux` 0.80.0 -> 0.81.0.
 
 ---
 
