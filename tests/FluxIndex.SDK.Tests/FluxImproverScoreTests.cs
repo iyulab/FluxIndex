@@ -46,6 +46,24 @@ public class FluxImproverScoreTests
         result.PassesThreshold(0).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(0, 0, true)]
+    [InlineData(1, 0, false)]
+    [InlineData(1, 1, true)]
+    [InlineData(1, null, true)]
+    [InlineData(null, 0, true)]
+    public void AnUnsupportedClaim_DoesNotPass_UnlessTheEvaluationAllowsIt(int? unsupported, int? allowed, bool passes)
+    {
+        var result = new RAGEvaluationResult
+        {
+            Answerability = Metric(1),
+            Faithfulness = Metric(0.75) with { UnsupportedClaims = unsupported, MaxUnsupportedClaims = allowed },
+            Relevancy = Metric(1)
+        };
+
+        result.PassesThreshold(0.7).Should().Be(passes);
+    }
+
     [Fact]
     public void WithNothingJudged_ThereIsNoOverallScore() => Result(null, null, null).OverallScore.Should().BeNull();
 

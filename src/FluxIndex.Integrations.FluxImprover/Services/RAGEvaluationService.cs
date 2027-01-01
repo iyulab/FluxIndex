@@ -204,14 +204,17 @@ public sealed class RAGEvaluationResult
     public bool IsEvaluated => Answerability.IsEvaluated && Faithfulness.IsEvaluated && Relevancy.IsEvaluated;
 
     /// <summary>
-    /// Indicates if the RAG response passes minimum quality thresholds.
+    /// Indicates if the RAG response passes minimum quality thresholds. Faithfulness is the share of supported claims, in which
+    /// right sentences hide a wrong one, so the answer may also hold no more unsupported claims than the evaluation allowed
+    /// (<see cref="EvaluationOptions.MaxUnsupportedClaims"/>, default 0).
     /// </summary>
     /// <param name="minimumScore">Minimum acceptable score (0.0 - 1.0).</param>
-    /// <returns>True if all metrics meet the minimum threshold. A metric that was not evaluated does not.</returns>
+    /// <returns>True if all metrics meet the minimum threshold and no more claims are unsupported than allowed. A metric that was not evaluated does not.</returns>
     public bool PassesThreshold(double minimumScore = 0.7)
     {
         return Answerability.Score >= minimumScore
                && Faithfulness.Score >= minimumScore
+               && !(Faithfulness.UnsupportedClaims > Faithfulness.MaxUnsupportedClaims)
                && Relevancy.Score >= minimumScore;
     }
 }
