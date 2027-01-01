@@ -5,7 +5,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ---
 
-## [Unreleased]
+## [0.124.0] - 2027-01-01
 
 ### Added
 - **A chunk can be embedded with its title and headings while its stored text stays the chunk**: builder `EmbedHeadings()`, `services.AddHeadingEmbedding()` or
@@ -22,6 +22,10 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 ### Fixed
 - **`UseFileFlux()` and `AddFileFluxIntegration()` work without an `ITextCompletionService`.** Indexing a file failed because the adapter to that service was
   registered whether or not there was one. Files are now parsed, chunked and indexed, with no LLM step.
+
+### Dependencies
+- Re-pinned sibling package(s) `FileFlux` 0.79.0 -> 0.80.0. It cuts chunks at word boundaries and gives `title` the document's own title, not the
+  file name: index files again to get both.
 
 ---
 
