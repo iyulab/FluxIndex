@@ -1243,7 +1243,7 @@ public partial class Indexer
                 throw new InvalidOperationException(
                     $"{store.GetType().Name} still reports chunk '{repeated.Id}' as missing from embedding space {next} after it was written there; stopping the switch.");
 
-            var vectors = (await nextEmbedding.GenerateEmbeddingsBatchAsync(chunks.Select(c => c.Content).ToList(), cancellationToken)).ToList();
+            var vectors = (await nextEmbedding.GenerateEmbeddingsBatchAsync(chunks.Select(nextEmbedding.GetChunkText).ToList(), cancellationToken)).ToList();
             if (vectors.Count != chunks.Count || vectors.Any(v => v is not { Length: > 0 } || v.Length != next.Dimension))
                 throw new InvalidOperationException(
                     $"The next embedding model {next} did not return a {next.Dimension}-dimensional vector for each of {chunks.Count} chunk(s); stopping so the same batch is not read again forever.");
@@ -1513,7 +1513,7 @@ public partial class Indexer
         try
         {
             LogCallingGenerateEmbeddingsBatch(_logger, chunks.Count);
-            var embeddings = (await _embeddingService.GenerateEmbeddingsBatchAsync(chunks.Select(c => c.Content).ToList(), cancellationToken)).ToArray();
+            var embeddings = (await _embeddingService.GenerateEmbeddingsBatchAsync(chunks.Select(_embeddingService.GetChunkText).ToList(), cancellationToken)).ToArray();
             if (embeddings.Length != chunks.Count)
                 return false;
 
@@ -1551,7 +1551,7 @@ public partial class Indexer
         // 배치 임베딩 API 사용 (성능 최적화)
         try
         {
-            var texts = chunks.Select(c => c.Content).ToList();
+            var texts = chunks.Select(_embeddingService.GetChunkText).ToList();
             LogExtractedTextsFromChunks(_logger, texts.Count);
 
             for (int i = 0; i < texts.Count; i++)
@@ -1590,7 +1590,7 @@ public partial class Indexer
                     await semaphore.WaitAsync(cancellationToken);
                     try
                     {
-                        chunk.Embedding = await _embeddingService.GenerateEmbeddingAsync(chunk.Content, cancellationToken);
+                        chunk.Embedding = await _embeddingService.GenerateEmbeddingAsync(_embeddingService.GetChunkText(chunk), cancellationToken);
                     }
                     finally
                     {
@@ -1604,7 +1604,7 @@ public partial class Indexer
 
             foreach (var chunk in chunks)
             {
-                chunk.Embedding = await _embeddingService.GenerateEmbeddingAsync(chunk.Content, cancellationToken);
+                chunk.Embedding = await _embeddingService.GenerateEmbeddingAsync(_embeddingService.GetChunkText(chunk), cancellationToken);
             }
             return chunks;
         }

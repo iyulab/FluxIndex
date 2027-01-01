@@ -53,6 +53,26 @@ was built with the configured model. sqlite-vec records the identity of its late
 with `SwitchEmbeddingAsync` (binding another model before that is not refused, so the record says which table is
 current), and the active space after; Qdrant answers for a `Fixed` collection.
 
+## Embedding a chunk with its headings
+
+Opt-in: `FluxIndexContext.CreateBuilder().EmbedHeadings()`, or `services.AddHeadingEmbedding()` after the embedding service is
+registered. Each chunk is embedded as its title and heading path (metadata `title`, `heading_path`), an empty line, then the chunk; what
+the chunk already holds is left out, and so is a title that is the file name. The stored and returned text stays the chunk alone, and
+queries are embedded as before. It helps where many documents have one shape (a leaflet for each product, a report for each
+week): their later chunks do not say which document they are from, so their vectors are all but the same.
+On 480 made-up chunks of such leaflets, vector search alone had the right chunk among the first five for 5 % of the questions without it and for all of them
+with it; on Korean Wikipedia passages (MIRACL-ko, 4,473 passages) nDCG@10 went from 0.791 to 0.785, which is within chance. Hence off by default.
+
+- **An existing index** is another vector space: `GetIdentity()` carries the revision `headings-1`, so a store refuses or separates the
+  two as it does two models. On a context built without the setting,
+  `await context.Indexer.SwitchEmbeddingAsync(new HeadingEmbeddingService(embedder))` moves the index in place from the stored chunks
+  (stores as in the next section); then build the context with `EmbedHeadings()`.
+- **Metadata changed later** does not change a vector: index a document again when its title or headings change.
+- **A writer that embeds chunks itself** has to embed `embeddingService.GetChunkText(chunk)` instead of `chunk.Content`. The indexer, the
+  FileFlux pipeline and GraphRAG do. Do not turn the setting on together with a writer that does not: its vectors would be recorded as
+  something they are not.
+- **Wrap last**: a service of your own around `HeadingEmbeddingService` hides it from `GetChunkText`.
+
 ## Switching to another embedding model
 
 Opt-in, on the plain SQLite, sqlite-vec, PostgreSQL and Qdrant (`ModelFingerprint` naming) stores.

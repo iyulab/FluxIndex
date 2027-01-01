@@ -15,6 +15,7 @@ Each line: what it does and how to reach it. The link goes to the details in [do
 - **[Hybrid search](docs/FEATURES.md#hybrid-search)**: vector + BM25, fused; each leg reports how it answered. `Retriever.SearchAsync(query, new SearchOptions { … })`. On by default with the builder.
 - **[Any `Microsoft.Extensions.AI` embedding generator](docs/FEATURES.md#any-microsoftextensionsai-embedding-generator)**: builder `UseEmbeddingGenerator(documents, queries)`; the store refuses a model switched under its index.
 - **[Bring your own models](docs/FEATURES.md#bring-your-own-models)**: `IEmbeddingService` / `ITextCompletionService` ports, with `FluxIndex.Providers.LMSupply` (local, no API key) and `FluxIndex.Providers.OpenAI` (OpenAI-compatible).
+- **[Embedding a chunk with its headings](docs/FEATURES.md#embedding-a-chunk-with-its-headings)**: the vector is computed from the title, the heading path and the chunk; the stored text stays the chunk. Opt-in: builder `EmbedHeadings()`.
 - **[Query and passage prefixes](docs/FEATURES.md#query-and-passage-prefixes)**: applied for the local models that declare them. Automatic with `FluxIndex.Providers.LMSupply`.
 - **[Storage](docs/FEATURES.md#storage)**: builder `Use*` **plus** the package's `Add*Storage()`: SQLite, PostgreSQL + pgvector, Qdrant, Neo4j (graph).
 - **[Batch indexing](docs/FEATURES.md#batch-indexing)**: `Indexer.IndexBatchAsync(documents, progress, parallelism)`; a document that fails is named and does not stop the rest.

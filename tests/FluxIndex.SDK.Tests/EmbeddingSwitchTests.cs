@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using AwesomeAssertions;
 using FluxIndex.Core.Application.Interfaces;
+using FluxIndex.Core.Application.Services;
 using FluxIndex.Core.Domain.Entities;
 using FluxIndex.Core.Domain.Exceptions;
 using FluxIndex.Core.Domain.ValueObjects;
@@ -401,6 +402,68 @@ public sealed class EmbeddingSwitchTests : IAsyncDisposable
         await indexer.Awaiting(i => i.SwitchEmbeddingAsync(new FakeEmbedder("model-b", 4), cancellationToken: Ct))
             .Should().ThrowAsync<InvalidOperationException>().WithMessage($"*'{chunk.Id}'*after it was written*");
         await store.Received(1).StoreInSpaceAsync(Arg.Any<EmbeddingIdentity>(), Arg.Any<IReadOnlyList<DocumentChunk>>(), Arg.Any<CancellationToken>());
+    }
+
+    private FluxIndexContext HeadingContext(FakeEmbedder embedder)
+    {
+        var context = (FluxIndexContext)FluxIndexContext.CreateBuilder()
+            .EmbedHeadings()
+            .UseSQLite(_db)
+            .UseEmbeddingService(embedder)
+            .SuppressStartupMessages()
+            .AddSQLiteStorage()
+            .Build();
+        _contexts.Add(context);
+        return context;
+    }
+
+    private static Document Leaflet(string id, string title)
+    {
+        var document = Document.Create(id);
+        document.AddChunk(new DocumentChunk
+        {
+            Id = id + "-0",
+            DocumentId = id,
+            Content = "one tablet a day",
+            TotalChunks = 1,
+            Metadata = new Dictionary<string, object> { ["title"] = title, ["heading_path"] = "Dosage" },
+        });
+        return document;
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task EmbedHeadings_EmbedsTheTitleAndHeadings_AndStoresTheChunkAlone()
+    {
+        var embedder = new FakeEmbedder("model-a", 4);
+        var context = HeadingContext(embedder);
+
+        await context.Indexer.IndexDocumentAsync(Leaflet("a", "Aspirin"), cancellationToken: Ct);
+        await context.Indexer.IndexBatchAsync([Leaflet("b", "Ibuprofen")], cancellationToken: Ct);
+
+        var store = context.ServiceProvider.GetRequiredService<IVectorStore>();
+        var a = (await store.GetByDocumentIdAsync("a", Ct)).Single();
+        var b = (await store.GetByDocumentIdAsync("b", Ct)).Single();
+        a.Content.Should().Be("one tablet a day");
+        a.Embedding.Should().Equal(embedder.Embed("Aspirin > Dosage\n\none tablet a day"));
+        b.Embedding.Should().Equal(embedder.Embed("Ibuprofen > Dosage\n\none tablet a day"));
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task AnIndexBuiltWithoutHeadings_RefusesThem_UntilItIsSwitchedInPlace()
+    {
+        var embedder = new FakeEmbedder("model-a", 4);
+        var plain = Context(embedder);
+        await plain.Indexer.IndexDocumentAsync(Leaflet("a", "Aspirin"), cancellationToken: Ct);
+
+        await HeadingContext(embedder).Indexer.Awaiting(i => i.IndexDocumentAsync(Leaflet("b", "Ibuprofen"), cancellationToken: Ct))
+            .Should().ThrowAsync<EmbeddingModelMismatchException>();
+        var result = await plain.Indexer.SwitchEmbeddingAsync(new HeadingEmbeddingService(embedder), cancellationToken: Ct);
+
+        result.Outcome.Should().Be(EmbeddingSwitchOutcome.Switched);
+        var switched = HeadingContext(embedder);
+        await switched.Indexer.IndexDocumentAsync(Leaflet("b", "Ibuprofen"), cancellationToken: Ct);
+        var store = switched.ServiceProvider.GetRequiredService<IVectorStore>();
+        (await store.GetByDocumentIdAsync("a", Ct)).Single().Embedding.Should().Equal(embedder.Embed("Aspirin > Dosage\n\none tablet a day"));
     }
 
     private FluxIndexContext VecContext(FakeEmbedder embedder)

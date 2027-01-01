@@ -3,6 +3,7 @@ using global::FileFlux;
 using global::FileFlux.Core;
 using global::FileFlux.Core.Infrastructure.Readers;
 using global::FileFlux.Infrastructure.Conversion;
+using static FluxIndex.Core.Application.Interfaces.EmbeddingServiceChunkTextExtensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using ExtractedImage = FluxIndex.Core.Domain.Entities.ExtractedImage;
@@ -294,7 +295,7 @@ public partial class DocumentProcessingPipeline
 
                 // Use contextualized text for embedding if context was generated
                 var textsForEmbedding = result.Chunks
-                    .Select(c => c.GetContextualizedText())
+                    .Select(c => embeddingService.GetChunkText(c.GetContextualizedText(), c.Metadata))
                     .ToList();
 
                 var embeddings = (await embeddingService.GenerateEmbeddingsBatchAsync(
@@ -678,7 +679,7 @@ public partial class DocumentProcessingPipeline
                 var embedStart = DateTime.UtcNow;
 
                 var textsForEmbedding = result.Chunks
-                    .Select(c => c.GetContextualizedText())
+                    .Select(c => embeddingService.GetChunkText(c.GetContextualizedText(), c.Metadata))
                     .ToList();
 
                 var embeddings = (await embeddingService.GenerateEmbeddingsBatchAsync(

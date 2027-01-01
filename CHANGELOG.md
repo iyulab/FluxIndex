@@ -7,6 +7,12 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
 ## [Unreleased]
 
+### Added
+- **A chunk can be embedded with its title and headings while its stored text stays the chunk**: builder `EmbedHeadings()`, `services.AddHeadingEmbedding()` or
+  `HeadingEmbeddingService` around an embedder. Off by default. For documents of one shape, whose chunks do not say which document they are from. The
+  embedding identity records it, so an index built without it is refused or kept apart; `Indexer.SwitchEmbeddingAsync` moves one in place. A writer that embeds
+  chunks itself asks `embeddingService.GetChunkText(chunk)` for the text.
+
 ### Changed
 - **Breaking by observation: chunks indexed through the FileFlux integration carry `file_name` and `heading_path`**, the names the keyword leg reads
   (`KeywordFieldOptions.FileNameKey`, `HeadingPathKey`), in place of `fileName` and `ff_heading_path`. A search on the file name found nothing in such chunks, and

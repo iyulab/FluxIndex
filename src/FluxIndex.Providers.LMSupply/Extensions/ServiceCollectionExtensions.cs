@@ -1,5 +1,6 @@
 using Flux.Abstractions;
 using FluxIndex.Core.Application.Interfaces;
+using FluxIndex.Core.Application.Services;
 using FluxIndex.Providers.LMSupply.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -64,7 +65,7 @@ public static class ServiceCollectionExtensions
         if (options.UseVectorSpaceRevision && options.Revision is null && !options.WarmUpOnStart)
         {
             services.AddSingleton<IHostedService>(sp => new LMSupplyRevisionPreReadService(
-                () => sp.GetRequiredService<IEmbeddingService>() as LMSupplyEmbeddingService,
+                () => Unwrap(sp.GetRequiredService<IEmbeddingService>()) as LMSupplyEmbeddingService,
                 CreateLogger<LMSupplyRevisionPreReadService>(sp)));
         }
         else
@@ -138,6 +139,9 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
+    // The model is behind the wrapper when headings are embedded with the chunks.
+    private static object Unwrap(object service) => service is HeadingEmbeddingService headings ? headings.Inner : service;
+
     private static ILogger CreateLogger<T>(IServiceProvider sp) =>
         sp.GetService<ILoggerFactory>()?.CreateLogger<T>() ?? NullLogger<T>.Instance;
 
@@ -149,7 +153,7 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<IHostedService>(sp => new LMSupplyWarmUpService(
             typeof(TService).Name,
-            () => sp.GetRequiredService<TService>() as ILazilyLoadedModel,
+            () => Unwrap(sp.GetRequiredService<TService>()) as ILazilyLoadedModel,
             CreateLogger<LMSupplyWarmUpService>(sp)));
     }
 }

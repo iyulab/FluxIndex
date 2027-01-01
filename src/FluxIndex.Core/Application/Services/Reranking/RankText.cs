@@ -21,14 +21,19 @@ public static class RankText
     public static string Compose(string content, IReadOnlyDictionary<string, object>? metadata)
     {
         ArgumentNullException.ThrowIfNull(content);
-        if (metadata is null || !metadata.TryGetValue(KeywordFieldOptions.HeadingPathKey, out var value)
-            || value?.ToString() is not { Length: > 0 } path)
-            return content;
+        return metadata is null ? content : Prepend(Headings(metadata), content);
+    }
 
-        var missing = path
-            .Split(PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(heading => !content.Contains(heading, StringComparison.OrdinalIgnoreCase));
-        var headings = string.Join(PathSeparator, missing);
-        return headings.Length == 0 ? content : $"{headings}\n\n{content}";
+    /// <summary>The headings of the path in <paramref name="metadata"/>, outermost first; empty when there is none.</summary>
+    internal static string[] Headings(IReadOnlyDictionary<string, object> metadata) =>
+        metadata.TryGetValue(KeywordFieldOptions.HeadingPathKey, out var value) && value?.ToString() is { Length: > 0 } path
+            ? path.Split(PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : [];
+
+    /// <summary>Puts the headings <paramref name="content"/> does not hold before it.</summary>
+    internal static string Prepend(IEnumerable<string> headings, string content)
+    {
+        var missing = string.Join(PathSeparator, headings.Where(h => !content.Contains(h, StringComparison.OrdinalIgnoreCase)));
+        return missing.Length == 0 ? content : $"{missing}\n\n{content}";
     }
 }

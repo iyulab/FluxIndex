@@ -33,6 +33,7 @@ public class FluxIndexContextBuilder
     private readonly List<Action<IServiceCollection>> _storageRegistrations = new();
     private bool _suppressStartupMessages;
     private bool _explicitInMemoryEmbedding;
+    private bool _embedHeadings;
 
     /// <summary>
     /// The store/cache provider the caller explicitly selected through a <c>Use*</c> call, if any.
@@ -265,6 +266,22 @@ public class FluxIndexContextBuilder
         _options.Embedding.Provider = "Custom";
         _services.AddSingleton(factory);
 
+        return this;
+    }
+
+    /// <summary>
+    /// Embeds each chunk together with its title and the headings it sits under (<see cref="HeadingEmbeddingService"/>); the stored
+    /// and returned text stays the chunk alone. Off by default. It helps where many documents have one shape, so that their
+    /// chunks read alike. Call it in any order with the method that selects the embedding service.
+    /// </summary>
+    /// <remarks>
+    /// These vectors are another space than those of the bare chunks. An index built without it is refused or kept apart, as with
+    /// another model: index the documents again, or call <see cref="Indexer.SwitchEmbeddingAsync"/> with a
+    /// <see cref="HeadingEmbeddingService"/> over the same embedder on a context built without this setting.
+    /// </remarks>
+    public FluxIndexContextBuilder EmbedHeadings()
+    {
+        _embedHeadings = true;
         return this;
     }
 
@@ -666,6 +683,8 @@ public class FluxIndexContextBuilder
 
         // Configure embedding service
         ConfigureEmbeddingService();
+        if (_embedHeadings)
+            _services.AddHeadingEmbedding();
 
         // Configure chunking service
         ConfigureChunkingService();
@@ -838,7 +857,8 @@ public class FluxIndexContextBuilder
         {
             // Describe the embedding service that was actually resolved: the provider name on the options
             // is only accurate when nothing else was registered through ConfigureServices().
-            var effectiveEmbeddingProvider = serviceProvider.GetService<IEmbeddingService>() switch
+            var embedder = serviceProvider.GetService<IEmbeddingService>();
+            var effectiveEmbeddingProvider = (embedder is HeadingEmbeddingService headings ? headings.Inner : embedder) switch
             {
                 NoEmbeddingService => "None (keyword-only)",
                 InMemoryEmbeddingService => "InMemory",

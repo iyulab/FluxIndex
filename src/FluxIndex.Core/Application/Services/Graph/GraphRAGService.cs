@@ -1359,7 +1359,7 @@ public partial class GraphRAGService : IGraphRAGService
                 continue;
             }
 
-            var embedding = await _embeddingService.GenerateEmbeddingAsync(chunk.Content, cancellationToken);
+            var embedding = await _embeddingService.GenerateEmbeddingAsync(_embeddingService.GetChunkText(chunk), cancellationToken);
             if (embedding != null && embedding.Length > 0)
             {
                 // Update the existing chunk with the embedding
