@@ -144,7 +144,9 @@ public class SearchOptions
 
     /// <summary>
     /// How far down a leg's own hits may fall in a hybrid search's list: the leg's hit of rank r stands at position r times
-    /// this at the latest. Unset keeps the service default (5); 0 orders by the fused score alone. See
+    /// this at the latest. Unset keeps the service default (5); 0 orders by the fused score alone. With <see cref="TopK"/>
+    /// below this value that position lies past the end of the list, so for fewer than five results lower this to
+    /// <see cref="TopK"/> or less. See
     /// <see cref="Core.Domain.Models.HybridSearchOptions.KeepLegHitsWithin"/>.
     /// </summary>
     public int? KeepLegHitsWithin { get; set; }

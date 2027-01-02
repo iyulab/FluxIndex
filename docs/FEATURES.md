@@ -16,6 +16,10 @@ change it. The sqlite-vec store's own fusion (`INativeHybridSearch`) brings 100 
 Neither leg's own hits fall far: a leg's hit of rank r stands at position 5 × r at the latest, so an exact keyword match the vector leg missed
 is among the first five. `KeepLegHitsWithin` (on `HybridSearchOptions` and the SDK's `SearchOptions`) changes the 5; 0 orders by the fused score
 alone. A leg of weight 0 has no such claim, and the sqlite-vec store's own fusion always uses 5.
+**Asking for fewer than five results**: with `MaxResults`/`TopK` below `KeepLegHitsWithin` the promised position lies past the end of the list, and the
+exact match can be missing from it. Lower `KeepLegHitsWithin` to the number of results or less (`TopK = 3, KeepLegHitsWithin = 3`). It is not lowered for you,
+because that would change the order of the first results with their number, and a lower value costs prose ([measured](QUALITY-BENCHMARKS.md)). A
+single result cannot hold the first hit of both legs, whatever the value: ask for two or more.
 `IHybridSearchService.SearchAsync` returns a `HybridSearchResponse`: `Results`, `Fusion` (the method, weights and who
 chose them) and `Legs` — for each leg whether it answered (`Completed` / `Failed` / `NotAvailable`, or `IndexEmpty` for
 a keyword index that holds no document), how many rows it gave and the exception that stopped it. `KeywordQuery` gives the keyword

@@ -11,6 +11,8 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 - **Breaking (observed result): `RAGEvaluationResult.PassesThreshold` is false when the answer holds an unsupported claim**, as the faithfulness check itself is
   since FluxImprover 0.28. It judged by the share of supported claims, so an answer with one wrong sentence in four passed 0.7. Migration: allow some with
   `EvaluationOptions.MaxUnsupportedClaims`, or set it to null to judge by the share alone.
+- **`KeepLegHitsWithin` says what it does not promise: with fewer results than its value (default 5) an exact keyword match can be missing from them.** For
+  `TopK = 3` set it to 3 or less. Documentation only; the order of results is as before.
 
 ### Dependencies
 - Re-pinned sibling package(s) `FluxGuard.Remote` 0.33.0 -> 0.34.0.

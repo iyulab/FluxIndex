@@ -77,6 +77,16 @@ public class HybridFusionLegHitsTests
             Fuse(Fusion(FusionMethod.RelativeScoreFusion), max: 100).Take(fewer).Select(r => (r.Chunk.Id, r.FusedScore)),
             Fuse(Fusion(FusionMethod.RelativeScoreFusion), max: fewer).Select(r => (r.Chunk.Id, r.FusedScore)));
 
+    [Theory]
+    [InlineData(4, 5, 0)] // the bound lies past the end of the list
+    [InlineData(3, 5, 0)]
+    [InlineData(4, 4, 4)]
+    [InlineData(3, 3, 3)]
+    [InlineData(2, 2, 2)]
+    [InlineData(1, 1, 0)] // one place, and the vector leg's first hit has the same claim with a higher score
+    public void A_list_shorter_than_the_bound_holds_the_first_hit_only_when_the_bound_is_lowered(int max, int within, int position)
+        => Assert.Equal(position, Position(Fuse(Fusion(FusionMethod.RelativeScoreFusion), max: max, within: within), "asked"));
+
     [Fact]
     public void A_leg_without_weight_a_row_pushed_down_and_a_row_under_the_floor_have_no_claim()
     {

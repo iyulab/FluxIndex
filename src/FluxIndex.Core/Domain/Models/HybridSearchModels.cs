@@ -181,6 +181,12 @@ public record HybridSearchOptions
     /// exact match, missing from the vector leg, would sink under rows that both legs hold.
     /// </para>
     /// <para>
+    /// With <see cref="MaxResults"/> below this value the promised position lies past the end of the list, and a leg's first
+    /// hit can be missing from it. To ask for fewer results, lower this to their number or less. It is not lowered by itself:
+    /// the order of the first results does not depend on how many are asked for. A single result cannot hold the first hit of
+    /// both legs, whatever the value.
+    /// </para>
+    /// <para>
     /// A row moved up reports the <see cref="HybridSearchResult.FusedScore"/> of the best row it now stands before. It does not
     /// apply to a leg of weight 0, to a row a negative <see cref="DocumentPriors"/> value pushed down, to a row under
     /// <see cref="MinFusedScore"/>, to the graph leg, or to Product and HarmonicMean, which keep only rows both legs found.
