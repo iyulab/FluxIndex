@@ -55,9 +55,9 @@
   <!-- AI/ML Packages -->
   <ItemGroup>
     <!-- LMSupply: Full AI stack (Embedder + Generator + Reranker) -->
-    <PackageVersion Include="LMSupply.Embedder" Version="0.148.0" />
-    <PackageVersion Include="LMSupply.Generator" Version="0.148.0" />
-    <PackageVersion Include="LMSupply.Reranker" Version="0.148.0" />
+    <PackageVersion Include="LMSupply.Embedder" Version="0.149.0" />
+    <PackageVersion Include="LMSupply.Generator" Version="0.149.0" />
+    <PackageVersion Include="LMSupply.Reranker" Version="0.149.0" />
   </ItemGroup>
   <!-- Storage/Cache Packages -->
   <ItemGroup>
@@ -80,7 +80,7 @@
   </ItemGroup>
   <!-- Document Processing & Quality -->
   <ItemGroup>
-    <PackageVersion Include="FileFlux" Version="0.81.0" />
+    <PackageVersion Include="FileFlux" Version="0.82.0" />
     <PackageVersion Include="FluxImprover" Version="0.28.0" />
   </ItemGroup>
   <!-- Testing Packages (xUnit v3 / Microsoft.Testing.Platform) -->
